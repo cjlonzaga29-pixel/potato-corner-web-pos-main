@@ -68,6 +68,7 @@ vi.mock('@/hooks/queries/use-transactions', () => ({
 }));
 
 vi.mock('@/hooks/queries/use-universal-inventory', () => ({
+  useInventoryMovementActors: () => ({ data: [], isError: false }),
   useInventoryStockMovements: mockUseInventoryStockMovements,
   useInventoryStockRealtimeSync: mockUseInventoryStockRealtimeSync,
   useUnitsOfMeasure: mockUseUnitsOfMeasure,

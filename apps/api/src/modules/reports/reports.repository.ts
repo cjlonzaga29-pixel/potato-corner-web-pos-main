@@ -73,6 +73,15 @@ function round3(value: number): number {
  * Reports repository. All Prisma calls for this module live here — the
  * router and service layers never call Prisma directly.
  */
+function inventoryMovementWhere(filters: ReportFilters) {
+  return {
+    branchId: filters.branchId,
+    performedByUserId: filters.actorId,
+    movementType: filters.movementType,
+    createdAt: dateRangeFilter(filters),
+  };
+}
+
 function dateRangeFilter(filters: ReportFilters): { gte?: Date; lte?: Date } | undefined {
   if (!filters.dateFrom && !filters.dateTo) return undefined;
   return {
@@ -692,9 +701,8 @@ export const reportsRepository = {
   // (ingredient_id, ingredient_name, ...) are kept for API/CSV/PDF compatibility
   // even though the source is now InventoryItem, not Ingredient.
   async getInventoryMovement(filters: ReportFilters): Promise<InventoryMovementReportRow[]> {
-    const range = dateRangeFilter(filters);
     const movements = await prisma.inventoryStockMovement.findMany({
-      where: { ...(filters.branchId && { branchId: filters.branchId }), ...(range && { createdAt: range }) },
+      where: inventoryMovementWhere(filters),
       include: { branch: { select: { name: true } }, inventoryItem: { select: { name: true } }, unit: { select: { code: true } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: (filters.page - 1) * filters.limit,
@@ -702,11 +710,19 @@ export const reportsRepository = {
     });
     const recorderIds = [...new Set(movements.map((m) => m.performedByUserId).filter((id): id is string => id != null))];
     const responsibleIds = [...new Set(movements.map((m) => m.responsibleUserId).filter((id): id is string => id != null))];
-    const userIdsToLoad = [...new Set([...recorderIds, ...responsibleIds])];
+    const approvals = movements.length ? await prisma.inventoryApprovalRequest.findMany({
+      where: { appliedMovementId: { in: movements.map((m) => m.id) }, target: 'UNIVERSAL_ITEM' },
+      select: { appliedMovementId: true, reviewedByUserId: true, reviewedByName: true, reviewedByRole: true },
+    }) : [];
+    const approvalByMovement = new Map(approvals.map((approval) => [approval.appliedMovementId, approval]));
+    const reviewerIds = approvals.flatMap((approval) => approval.reviewedByUserId ? [approval.reviewedByUserId] : []);
+    const userIdsToLoad = [...new Set([...recorderIds, ...responsibleIds, ...reviewerIds])];
     const users = userIdsToLoad.length
-      ? await prisma.person.findMany({ where: { id: { in: userIdsToLoad } }, select: { id: true, firstName: true, lastName: true } })
+      ? await prisma.person.findMany({ where: { id: { in: userIdsToLoad } }, select: { id: true, firstName: true, lastName: true, role: true } })
       : [];
     const userNameById = new Map(users.map((u) => [u.id, `${u.firstName} ${u.lastName}`]));
+
+    const userRoleById = new Map(users.map((u) => [u.id, u.role]));
 
     // TRANSFER_OUT/TRANSFER_IN share one business event and one proof
     // upload (against transferOut.id) — a row with no proof_key of its own
@@ -727,31 +743,40 @@ export const reportsRepository = {
       : [];
     const referenceIdsWithProof = new Set(siblingProofRows.map((r) => r.referenceId));
 
-    return movements.map((m) => ({
-      movement_id: m.id,
-      branch_id: m.branchId,
-      branch_name: m.branch.name,
-      ingredient_id: m.inventoryItemId,
-      ingredient_name: m.inventoryItem.name,
-      // The movement's own recorded unit (e.g. a delivery logged in boxes),
-      // not the ingredient's base unit — those can differ, and the
-      // Inventory Movement screen (reports-view.tsx) reads unit_id off the
-      // movement itself, so the CSV must match it row-for-row.
-      unit: m.unit ? m.unit.code : '—',
-      movement_type: m.movementType,
-      quantity_change: m.quantityChange.toNumber(),
-      quantity_before: m.quantityBefore.toNumber(),
-      quantity_after: m.quantityAfter.toNumber(),
-      reference_type: m.referenceType,
-      reference_id: m.referenceId,
-      notes: m.notes,
-      recorded_by_name: m.performedByUserId ? (userNameById.get(m.performedByUserId) ?? null) : null,
-      responsible_user_name: m.responsibleUserId ? (userNameById.get(m.responsibleUserId) ?? null) : null,
-      unit_cost: m.unitCost ? m.unitCost.toNumber() : null,
-      total_cost: m.totalCost ? m.totalCost.toNumber() : null,
-      proof_available: m.proofKey || (m.referenceId && referenceIdsWithProof.has(m.referenceId)) ? 'Yes' : 'No',
-      created_at: m.createdAt.toISOString(),
-    }));
+    return movements.map((m) => {
+      const approval = approvalByMovement.get(m.id);
+      const reviewerId = approval?.reviewedByUserId;
+      return {
+        movement_id: m.id,
+        branch_id: m.branchId,
+        branch_name: m.branch.name,
+        ingredient_id: m.inventoryItemId,
+        ingredient_name: m.inventoryItem.name,
+        // The movement's own recorded unit (e.g. a delivery logged in boxes),
+        // not the ingredient's base unit — those can differ, and the
+        // Inventory Movement screen (reports-view.tsx) reads unit_id off the
+        // movement itself, so the CSV must match it row-for-row.
+        unit: m.unit ? m.unit.code : '—',
+        movement_type: m.movementType,
+        quantity_change: m.quantityChange.toNumber(),
+        quantity_before: m.quantityBefore.toNumber(),
+        quantity_after: m.quantityAfter.toNumber(),
+        reference_type: m.referenceType,
+        reference_id: m.referenceId,
+        notes: m.notes,
+        recorded_by_name: m.performedByName ?? (m.performedByUserId ? userNameById.get(m.performedByUserId) : null) ?? null,
+        recorded_by_role: m.performedByRole ?? (m.performedByUserId ? userRoleById.get(m.performedByUserId) : null) ?? null,
+        approved_by_name: approval?.reviewedByName ?? (reviewerId ? userNameById.get(reviewerId) : null) ?? null,
+        approved_by_role: approval?.reviewedByRole ?? (reviewerId ? userRoleById.get(reviewerId) : null) ?? null,
+        responsible_user_name: (m.pinVerifiedAt ? m.responsibleStaffName : null)
+          ?? (m.responsibleUserId ? userNameById.get(m.responsibleUserId) : null)
+          ?? null,
+        unit_cost: m.unitCost ? m.unitCost.toNumber() : null,
+        total_cost: m.totalCost ? m.totalCost.toNumber() : null,
+        proof_available: m.proofKey || (m.referenceId && referenceIdsWithProof.has(m.referenceId)) ? 'Yes' : 'No',
+        created_at: m.createdAt.toISOString(),
+      };
+    });
   },
 
   // POS-PERF-P59 — the Supervisor/Branch Reports figures, as database aggregates
@@ -1679,7 +1704,7 @@ export const reportsRepository = {
       case 'VOID_REFUND':
         return prisma.transaction.count({ where: { status: { in: ['voided', 'refunded'] }, ...(filters.branchId && { branchId: filters.branchId }), ...(range && { createdAt: range }) } });
       case 'INVENTORY_MOVEMENT':
-        return prisma.inventoryStockMovement.count({ where: { ...(filters.branchId && { branchId: filters.branchId }), ...(range && { createdAt: range }) } });
+        return prisma.inventoryStockMovement.count({ where: inventoryMovementWhere(filters) });
       case 'ATTENDANCE_SUMMARY':
         return prisma.attendanceRecord.count({ where: { deletedAt: null, ...(filters.branchId && { branchId: filters.branchId }), ...(range && { clockInServerTime: range }) } });
       case 'FRAUD_ALERT_SUMMARY':

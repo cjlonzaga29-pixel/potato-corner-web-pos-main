@@ -109,20 +109,20 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('InventoryApprovalDetailDialog — Recorded By / Identity Status', () => {
-  // POS-PERF-P33 — "Recorded By" is the authenticated submitting account
+describe('InventoryApprovalDetailDialog — Requested by / Identity Status', () => {
+  // POS-PERF-P33 — "Requested by" is the authenticated submitting account
   // (submitted_by_name); the PIN-identified name is a separate
   // "Responsible Staff" field, never conflated with the recorder.
   // POS-PERF-P33R — staff_involved_name is yet another, distinct,
   // never-verified free-text field ("Staff Involved (reported)").
-  it('shows the submitting account as Recorded By and the PIN-identified name as a separate Responsible Staff field', () => {
+  it('shows the submitting account as Requested by and the PIN-identified name as a separate Responsible Staff field', () => {
     renderWithDetail({
       submitted_by_name: 'Maria Santos',
       responsible_staff_name: 'Juan Dela Cruz',
       pin_verified_at: '2026-08-03T02:00:00.000Z',
     });
 
-    expect(screen.getByText('Recorded By')).toBeInTheDocument();
+    expect(screen.getByText('Requested by')).toBeInTheDocument();
     expect(screen.getByText('Maria Santos')).toBeInTheDocument();
     expect(screen.getByText('Responsible Staff')).toBeInTheDocument();
     expect(screen.getByText('Juan Dela Cruz')).toBeInTheDocument();
@@ -142,7 +142,7 @@ describe('InventoryApprovalDetailDialog — Recorded By / Identity Status', () =
     expect(screen.getByText('Juan Dela Cruz')).toBeInTheDocument();
   });
 
-  it('keeps Reviewed By separate from Recorded By for the approving supervisor', () => {
+  it('keeps Approved by separate from Requested by for the approving supervisor', () => {
     renderWithDetail({
       submitted_by_name: 'Maria Santos',
       responsible_staff_name: 'Juan Dela Cruz',
@@ -153,13 +153,13 @@ describe('InventoryApprovalDetailDialog — Recorded By / Identity Status', () =
       reviewed_at: '2026-08-03T03:00:00.000Z',
     });
 
-    expect(screen.getByText('Reviewed By')).toBeInTheDocument();
+    expect(screen.getByText('Approved by')).toBeInTheDocument();
     expect(screen.getByText('Supervisor Reyes')).toBeInTheDocument();
-    expect(screen.getByText('Recorded By')).toBeInTheDocument();
+    expect(screen.getByText('Requested by')).toBeInTheDocument();
     expect(screen.getByText('Maria Santos')).toBeInTheDocument();
   });
 
-  it('shows the same person for Recorded By and Responsible Staff when a supervisor both records and is PIN-verified as responsible', () => {
+  it('shows the same person for Requested by and Responsible Staff when a supervisor both records and is PIN-verified as responsible', () => {
     renderWithDetail({
       submitted_by_name: 'Maria Santos',
       responsible_staff_name: 'Maria Santos',
@@ -170,7 +170,7 @@ describe('InventoryApprovalDetailDialog — Recorded By / Identity Status', () =
     expect(screen.getByText('PIN Verified')).toBeInTheDocument();
   });
 
-  it('shows Not recorded for Recorded By when the submitting account name is missing, independent of Responsible Staff', () => {
+  it('shows Not recorded for Requested by when the submitting account name is missing, independent of Responsible Staff', () => {
     renderWithDetail({ responsible_staff_name: null, pin_verified_at: null, submitted_by_name: null });
 
     expect(screen.getByText('Not recorded')).toBeInTheDocument();

@@ -856,7 +856,15 @@ describe.skipIf(!isLocalDatabase)('inventory-approval integration (real Postgres
     const [request] = requests;
     if (!request) throw new Error('expected submitPhysicalCount to return exactly one request');
     const approved = await inventoryApprovalService.approve(request.id, actor('supervisor', supervisorUserId, [branchId]), null);
-    expect(approved.status).toBe('APPROVED');
+    expect(approved).toMatchObject({
+      status: 'APPROVED',
+      submitted_by_user_id: branchUserId,
+      submitted_by_name: expect.any(String),
+      submitted_by_role: 'branch',
+      reviewed_by_user_id: supervisorUserId,
+      reviewed_by_name: expect.any(String),
+      reviewed_by_role: 'supervisor',
+    });
     expect(approved.applied_movement_id).toBe(approved.id); // the documented placeholder, not a real movement id
     // POS-PERF-P31R — the explicit server-computed flag must read false here
     // even though applied_movement_id is non-null (it's the placeholder) and

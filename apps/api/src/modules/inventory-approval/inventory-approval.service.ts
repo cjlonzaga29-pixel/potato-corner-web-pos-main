@@ -149,6 +149,7 @@ async function toResponse(request: RequestRow) {
     request.proofKey ? getSignedInventoryProofUrl(request.proofKey).catch(() => null) : Promise.resolve(null),
   ]);
   const nameById = new Map(users.map((u) => [u.id, `${u.firstName} ${u.lastName}`]));
+  const roleById = new Map(users.map((u) => [u.id, u.role]));
 
   return {
     id: request.id,
@@ -188,10 +189,12 @@ async function toResponse(request: RequestRow) {
 
     status: request.status,
     submitted_by_user_id: request.submittedByUserId,
-    submitted_by_name: nameById.get(request.submittedByUserId) ?? null,
+    submitted_by_name: request.submittedByName ?? nameById.get(request.submittedByUserId) ?? null,
+    submitted_by_role: request.submittedByRole ?? roleById.get(request.submittedByUserId) ?? null,
     submitted_at: request.submittedAt.toISOString(),
     reviewed_by_user_id: request.reviewedByUserId,
-    reviewed_by_name: request.reviewedByUserId ? nameById.get(request.reviewedByUserId) ?? null : null,
+    reviewed_by_name: request.reviewedByName ?? (request.reviewedByUserId ? nameById.get(request.reviewedByUserId) ?? null : null),
+    reviewed_by_role: request.reviewedByRole ?? (request.reviewedByUserId ? roleById.get(request.reviewedByUserId) ?? null : null),
     reviewed_at: request.reviewedAt?.toISOString() ?? null,
     return_reason: request.returnReason,
     applied_movement_id: request.appliedMovementId,
@@ -203,7 +206,8 @@ async function toResponse(request: RequestRow) {
     stock_changed: request.status === 'APPROVED' && request.appliedMovementId !== null && request.appliedMovementId !== request.id,
 
     cancelled_by_user_id: request.cancelledByUserId,
-    cancelled_by_name: request.cancelledByUserId ? nameById.get(request.cancelledByUserId) ?? null : null,
+    cancelled_by_name: request.cancelledByName ?? (request.cancelledByUserId ? nameById.get(request.cancelledByUserId) ?? null : null),
+    cancelled_by_role: request.cancelledByRole ?? (request.cancelledByUserId ? roleById.get(request.cancelledByUserId) ?? null : null),
     cancelled_at: request.cancelledAt?.toISOString() ?? null,
     cancel_reason: request.cancelReason,
   };
@@ -822,6 +826,8 @@ async function applyApprovedRequest(
         deliveryReference: request.deliveryReference ?? undefined,
         notes: request.notes ?? undefined,
         performedByUserId: request.submittedByUserId,
+        performerSnapshot: { name: request.submittedByName, role: request.submittedByRole },
+        responsibleUserId: request.responsibleStaffUserId ?? undefined,
         enteredQuantity,
         enteredUnitId,
         proofKey: request.proofKey ?? undefined,
@@ -854,6 +860,8 @@ async function applyApprovedRequest(
         reasonCode: request.reasonCode ?? 'count_correction',
         notes: request.notes ?? undefined,
         performedByUserId: request.submittedByUserId,
+        performerSnapshot: { name: request.submittedByName, role: request.submittedByRole },
+        responsibleUserId: request.responsibleStaffUserId ?? undefined,
         proofKey: request.proofKey ?? undefined,
         proofType: request.proofType ?? undefined,
         responsibleStaffName: request.responsibleStaffName ?? undefined,
@@ -888,7 +896,8 @@ async function applyApprovedRequest(
         reasonCode: request.reasonCode ?? 'other',
         notes: request.notes ?? undefined,
         performedByUserId: request.submittedByUserId,
-        responsibleUserId: request.responsibleStaffUserId ?? request.submittedByUserId,
+        performerSnapshot: { name: request.submittedByName, role: request.submittedByRole },
+        responsibleUserId: request.responsibleStaffUserId ?? undefined,
         enteredQuantity,
         enteredUnitId,
         proofKey: request.proofKey ?? undefined,
@@ -921,6 +930,7 @@ async function applyApprovedRequest(
       countedQuantity: (request.countedQuantity as Prisma.Decimal).toNumber(),
       notes: request.notes ?? undefined,
       performedByUserId: request.submittedByUserId,
+        performerSnapshot: { name: request.submittedByName, role: request.submittedByRole },
       expectedStockVersion: request.stockVersionAtSubmission ?? undefined,
     });
     if (!result.movement) {

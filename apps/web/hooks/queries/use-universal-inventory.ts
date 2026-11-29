@@ -409,6 +409,7 @@ export function useBranchInventoryStockAlerts(branchId: string | null | undefine
 export type InventoryStockMovementCategory = 'order_deductions' | 'adjustments' | 'stock_in' | 'waste' | 'transfers';
 
 export interface InventoryStockMovementFilters {
+  actor_id?: string;
   inventory_item_id?: string;
   movement_type?: InventoryStockMovementResponse['movement_type'];
   category?: InventoryStockMovementCategory;
@@ -420,6 +421,7 @@ export interface InventoryStockMovementFilters {
 
 function buildStockMovementsQueryString(filters: InventoryStockMovementFilters): string {
   const params = new URLSearchParams();
+  if (filters.actor_id) params.set('actor_id', filters.actor_id);
   if (filters.inventory_item_id) params.set('inventory_item_id', filters.inventory_item_id);
   if (filters.movement_type) params.set('movement_type', filters.movement_type);
   if (filters.category) params.set('category', filters.category);
@@ -428,6 +430,20 @@ function buildStockMovementsQueryString(filters: InventoryStockMovementFilters):
   params.set('page', String(filters.page ?? 1));
   params.set('limit', String(filters.limit ?? 25));
   return params.toString();
+}
+
+export function useInventoryMovementActors(branchId: string | null | undefined) {
+  return useQuery({
+    queryKey: ['branch-inventory-stock', branchId, 'movement-actors'],
+    queryFn: async () => {
+      const response = await apiClient<{ id: string; name: string; role: string }[]>(
+        `/api/branches/${branchId}/inventory-stock/movement-actors`,
+      );
+      if (!response.data) throw new Error(errorMessage(response, 'Failed to load inventory actors'));
+      return response.data;
+    },
+    enabled: Boolean(branchId),
+  });
 }
 
 export function useInventoryStockMovements(

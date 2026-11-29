@@ -23,6 +23,7 @@ import { EmptyState } from '@/components/shared/feedback/empty-state';
 import { KpiCard } from '@/components/shared/charts/kpi-card';
 import { StatusBadge } from '@/components/shared/status-badge';
 import { ReportLastUpdated } from '@/components/reports/report-last-updated';
+import { InventoryActionFilter, InventoryActorFilter, inventoryActorLabel } from '@/components/branch-ops/inventory-actor-filter';
 import { ExportButtons } from '@/components/reports/export-buttons';
 import { ReceiptModal } from '@/components/pos/receipt-modal';
 import { ViewPaymentProofDialog } from '@/components/shared/transactions/view-payment-proof-dialog';
@@ -368,7 +369,6 @@ function getDiscountComplianceColumns(
 function createInventoryStockMovementColumns(
   unitCodes: Map<string, string>,
   itemSkus: Map<string, string | null>,
-  performedByNames: Map<string, string>,
 ): ColumnDef<InventoryStockMovementResponse>[] {
   return [
     { id: 'created_at', header: 'Date', cell: ({ row }) => formatDateTime(row.original.created_at) },
@@ -402,10 +402,7 @@ function createInventoryStockMovementColumns(
     {
       id: 'performed_by',
       header: 'Performed By',
-      cell: ({ row }) =>
-        row.original.performed_by_user_id
-          ? (performedByNames.get(row.original.performed_by_user_id) ?? row.original.performed_by_user_id)
-          : '—',
+      cell: ({ row }) => inventoryActorLabel(row.original.performed_by_name, row.original.performed_by_role),
     },
     {
       id: 'responsible',
@@ -658,7 +655,14 @@ export function ReportsView() {
     page: voidRefundPagination.pageIndex + 1,
     limit: voidRefundPagination.pageSize,
   });
+  const [movementActor, setMovementActor] = useState('all');
+  const [movementAction, setMovementAction] = useState('all');
+  const movementFilters = {
+    actor_id: movementActor === 'all' ? undefined : movementActor,
+    movement_type: movementAction === 'all' ? undefined : movementAction as InventoryStockMovementResponse['movement_type'],
+  };
   const movementsQuery = useInventoryStockMovements(activeBranchId, {
+    ...movementFilters,
     from_date: manilaRangeStartISO,
     to_date: manilaRangeEndISO,
     page: movementPagination.pageIndex + 1,
@@ -739,6 +743,7 @@ export function ReportsView() {
         page: 1,
         limit: QUERY_LIMIT,
         ...soldTabFilters,
+        ...(activeTab === 'inventory-movement' && movementFilters),
         ...(activeTab === 'discount-compliance' && activeDiscountKey ? { discount_key: activeDiscountKey } : {}),
       },
       format,
@@ -797,7 +802,7 @@ export function ReportsView() {
   const attendanceRecords = attendanceQuery.data?.records ?? [];
   const employeeNames = new Map((employeesQuery.data?.employees ?? []).map((e) => [e.id, `${e.first_name} ${e.last_name}`]));
   const attendanceSummaryColumns = createAttendanceSummaryColumns(employeeNames);
-  const inventoryMovementColumns = createInventoryStockMovementColumns(unitCodes, itemSkus, employeeNames);
+  const inventoryMovementColumns = createInventoryStockMovementColumns(unitCodes, itemSkus);
 
   return (
     <div className="space-y-6">
@@ -1088,6 +1093,16 @@ export function ReportsView() {
             <KpiCard title="Deliveries / Received" value={periodSummary?.movements.receiving_count ?? 0} valueText={summaryValueText} isLoading={summaryLoading} />
             <KpiCard title="Waste" value={periodSummary?.movements.waste_count ?? 0} valueText={summaryValueText} isLoading={summaryLoading} />
             <KpiCard title="Adjustments" value={periodSummary?.movements.adjustment_count ?? 0} valueText={summaryValueText} isLoading={summaryLoading} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <InventoryActorFilter branchId={activeBranchId} value={movementActor} onChange={(value) => {
+              setMovementActor(value);
+              setMovementPagination((prev) => ({ ...prev, pageIndex: 0 }));
+            }} />
+            <InventoryActionFilter value={movementAction} onChange={(value) => {
+              setMovementAction(value);
+              setMovementPagination((prev) => ({ ...prev, pageIndex: 0 }));
+            }} />
           </div>
           <ReportCoverageNotice count={movementsQuery.data?.total} noun="stock movements" hasTotals={!summaryUnavailable} />
           <DataTable

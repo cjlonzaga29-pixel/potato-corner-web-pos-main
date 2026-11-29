@@ -48,6 +48,8 @@ function errorMessage(response: ApiErrorShape, fallback: string): string {
 }
 
 export interface ReportQueryFilters {
+  actor_id?: string;
+  movement_type?: import('@potato-corner/shared').InventoryStockMovementType;
   branch_id?: string;
   date_from?: string;
   date_to?: string;
@@ -57,6 +59,8 @@ export interface ReportQueryFilters {
 
 function buildReportQueryString(filters: ReportQueryFilters): string {
   const params = new URLSearchParams();
+  if (filters.actor_id) params.set('actor_id', filters.actor_id);
+  if (filters.movement_type) params.set('movement_type', filters.movement_type);
   if (filters.branch_id) params.set('branch_id', filters.branch_id);
   if (filters.date_from) params.set('date_from', filters.date_from);
   if (filters.date_to) params.set('date_to', filters.date_to);

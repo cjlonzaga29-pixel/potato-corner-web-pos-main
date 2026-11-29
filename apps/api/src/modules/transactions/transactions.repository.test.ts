@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../../lib/prisma.js', () => {
   const prismaMock = {
     branch: { findUnique: vi.fn() },
+    person: { findUnique: vi.fn().mockResolvedValue(null) },
     productVariant: { findMany: vi.fn() },
     branchProductAvailability: { findMany: vi.fn() },
     branchFlavorAvailability: { findMany: vi.fn() },
@@ -133,6 +134,7 @@ describe('transactionsRepository — no COUNT-based receipt sequence source', ()
 
 describe('transactionsRepository.createTransaction', () => {
   it('creates the transaction row with its line items nested in one call, including items+cashier (never shift — POS-PERF-P25R) in the response', async () => {
+    vi.mocked(prisma.person.findUnique).mockResolvedValueOnce({ firstName: 'Sale', lastName: 'Cashier', role: 'staff' } as never);
     vi.mocked(prisma.transaction.create).mockResolvedValue({ id: 'txn-1' } as never);
 
     await transactionsRepository.createTransaction({
@@ -184,6 +186,8 @@ describe('transactionsRepository.createTransaction', () => {
         branchId: 'branch-1',
         shiftId: 'shift-1',
         cashierId: 'user-1',
+        cashierNameSnapshot: 'Sale Cashier',
+        cashierRoleSnapshot: 'staff',
         transactionNumber: 'MNL001-20260714-000001',
         paymentMethod: 'cash',
         subtotal: 100,

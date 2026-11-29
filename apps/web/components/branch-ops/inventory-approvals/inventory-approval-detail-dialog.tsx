@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { inventoryActorLabel } from '@/components/branch-ops/inventory-actor-filter';
 import { formatDateTime } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
 import { ADJUSTMENT_REASON, WASTE_REASON, type AdjustmentReason, type WasteReason, type InventoryApprovalRequestDetailResponse } from '@potato-corner/shared';
@@ -382,9 +383,9 @@ export function InventoryApprovalDetailDialog({ id, onOpenChange, branchId }: In
           <Field label="Quantity" value={quantityField !== undefined && quantityField !== null ? `${quantityField} ${current.item_unit_code ?? ''}` : null} />
           <Field label="Reason" value={current.reason_code} />
           <Field label="Submitted At" value={formatDateTime(current.submitted_at)} />
-          <Field label="Reviewed By" value={current.reviewed_by_name} />
+          <Field label={current.status === 'APPROVED' ? "Approved by" : "Reviewed by"} value={current.reviewed_at ? inventoryActorLabel(current.reviewed_by_name, current.reviewed_by_role) : null} />
           <Field label="Reviewed At" value={current.reviewed_at ? formatDateTime(current.reviewed_at) : null} />
-          <Field label="Recorded By" value={current.submitted_by_name ?? 'Not recorded'} />
+          <Field label="Requested by" value={inventoryActorLabel(current.submitted_by_name, current.submitted_by_role)} />
           <IdentityStatus name={current.responsible_staff_name} pinVerifiedAt={current.pin_verified_at} />
           <Field label="Staff Involved (reported)" value={current.staff_involved_name} />
         </div>
@@ -502,7 +503,7 @@ export function InventoryApprovalDetailDialog({ id, onOpenChange, branchId }: In
         {current.status === 'CANCELLED' && (
           <div className="space-y-1 border-t pt-3">
             <Field label="Cancel Reason" value={current.cancel_reason} />
-            <Field label="Cancelled By" value={current.cancelled_by_name} />
+            <Field label="Cancelled By" value={inventoryActorLabel(current.cancelled_by_name, current.cancelled_by_role)} />
             <Field label="Cancelled At" value={current.cancelled_at ? formatDateTime(current.cancelled_at) : null} />
           </div>
         )}

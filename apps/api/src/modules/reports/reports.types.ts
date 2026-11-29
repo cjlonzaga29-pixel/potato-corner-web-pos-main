@@ -56,6 +56,8 @@ export class ReportError extends Error {
 
 /** Parsed, internal filter shape — dates are real Date objects, not wire strings. */
 export interface ReportFilters {
+  actorId?: string;
+  movementType?: import('@potato-corner/shared').InventoryStockMovementType;
   branchId?: string;
   dateFrom?: Date;
   dateTo?: Date;

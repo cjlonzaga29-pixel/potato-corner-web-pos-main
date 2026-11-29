@@ -509,6 +509,7 @@ const stockMovementCategoryValues = ['order_deductions', 'adjustments', 'stock_i
 
 const stockMovementsQuerySchema = z.object({
   inventory_item_id: z.uuid().optional(),
+  actor_id: z.uuid().optional(),
   movement_type: z.enum(stockMovementTypeValues).optional(),
   // POS-PERF-P27 — restricts the result to the movement types behind one of
   // the two branch-facing history screens (Order Deductions / Stock
@@ -564,6 +565,22 @@ stockBranchRouter.get(
 );
 
 stockBranchRouter.get(
+  '/:branchId/inventory-stock/movement-actors',
+  authenticate,
+  adminSupervisorOrBranch,
+  requirePasswordChange,
+  branchGuard,
+  async (req, res, next) => {
+    try {
+      const actors = await universalInventoryService.listMovementActors(req.params.branchId as string);
+      res.status(200).json({ data: actors, error: null, meta: null });
+    } catch (error) {
+      handleModuleError(error, res, next);
+    }
+  },
+);
+
+stockBranchRouter.get(
   '/:branchId/inventory-stock/movements',
   authenticate,
   adminSupervisorOrBranch,
@@ -583,6 +600,7 @@ stockBranchRouter.get(
       }
       const result = await universalInventoryService.getStockMovements(req.params.branchId as string, {
         inventoryItemId: parsed.data.inventory_item_id,
+        actorId: parsed.data.actor_id,
         movementType: parsed.data.movement_type as InventoryStockMovementType | undefined,
         category: parsed.data.category as InventoryStockMovementCategory | undefined,
         fromDate: parsed.data.from_date ? resolveDateRangeBoundary(parsed.data.from_date, 'start') : undefined,
@@ -715,6 +733,7 @@ stockBranchRouter.post(
           proofKey: evidence.proofKey,
           proofType: evidence.proofType,
           recordedAsSupervisorDirect: req.user.role === ROLES.SUPERVISOR || req.user.role === ROLES.SUPER_ADMIN,
+          responsibleUserId: staffPin?.responsibleStaffUserId,
           responsibleStaffName: staffPin?.responsibleStaffName ?? undefined,
           pinVerifiedAt: staffPin?.pinVerifiedAt ?? undefined,
         },
@@ -794,6 +813,7 @@ stockBranchRouter.post(
           proofKey: evidence.proofKey,
           proofType: evidence.proofType,
           recordedAsSupervisorDirect: req.user.role === ROLES.SUPERVISOR || req.user.role === ROLES.SUPER_ADMIN,
+          responsibleUserId: staffPin?.responsibleStaffUserId,
           responsibleStaffName: staffPin?.responsibleStaffName ?? undefined,
           pinVerifiedAt: staffPin?.pinVerifiedAt ?? undefined,
           staffInvolvedName: body.staff_involved_name,

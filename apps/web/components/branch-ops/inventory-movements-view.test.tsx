@@ -15,6 +15,7 @@ vi.mock('@/stores/branch.store', () => ({
 vi.mock('@/hooks/queries/use-universal-inventory', () => ({
   useBranchInventoryStock: mockUseBranchInventoryStock,
   useInventoryStockMovements: mockUseInventoryStockMovements,
+  useInventoryMovementActors: () => ({ data: [] }),
 }));
 
 // POS-PERF-P25 — the "Proof of Payment" column's View Photo action opens

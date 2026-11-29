@@ -50,6 +50,8 @@ function parseFilters(query: unknown): { ok: true; filters: ReportFilters } | { 
     ok: true,
     filters: {
       branchId: parsed.data.branch_id,
+      actorId: parsed.data.actor_id,
+      movementType: parsed.data.movement_type,
       dateFrom: toBoundaryDate(parsed.data.date_from, 'start'),
       dateTo: toBoundaryDate(parsed.data.date_to, 'end'),
       page: parsed.data.page,
@@ -228,6 +230,8 @@ router.post('/export', authenticate, adminSupervisorOrBranch, requirePasswordCha
 
     const filters: ReportFilters = {
       branchId: body.filters.branch_id,
+      actorId: body.filters.actor_id,
+      movementType: body.filters.movement_type,
       dateFrom: toBoundaryDate(body.filters.date_from, 'start'),
       dateTo: toBoundaryDate(body.filters.date_to, 'end'),
       page: body.filters.page,

@@ -11,6 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { DataTable } from '@/components/shared/data-table';
 import { EmptyState } from '@/components/shared/feedback/empty-state';
 import { ViewPaymentProofDialog } from '@/components/shared/transactions/view-payment-proof-dialog';
+import { InventoryActorFilter, inventoryActorLabel } from '@/components/branch-ops/inventory-actor-filter';
+import { InventoryMovementDetail } from '@/components/branch-ops/inventory-movement-detail';
 import { formatDateTime } from '@/lib/utils';
 import { useBranchStore } from '@/stores/branch.store';
 import { useBranchInventoryStock, useInventoryStockMovements, type InventoryStockMovementCategory } from '@/hooks/queries/use-universal-inventory';
@@ -48,17 +50,20 @@ const MOVEMENT_TYPE_LABELS: Record<InventoryStockMovementResponse['movement_type
  * just a broader filter over it. Order Deductions itself (order-deductions-view.tsx)
  * is left untouched and reachable from its own nav entry, per the brief.
  */
-export function StockChangesView() {
+export function StockChangesView({ basePath }: { basePath?: string } = {}) {
   const activeBranchId = useBranchStore((s) => s.activeBranchId);
   const { data: stock } = useBranchInventoryStock(activeBranchId);
   const [inventoryItemId, setInventoryItemId] = useState('all');
   const [filter, setFilter] = useState<ChangesFilter>('all');
+  const [actorId, setActorId] = useState('all');
+  const [selectedMovement, setSelectedMovement] = useState<InventoryStockMovementResponse | null>(null);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 25 });
   const [viewingProofForTransactionId, setViewingProofForTransactionId] = useState<string | null>(null);
 
   const { data, isLoading, isFetching, isError, refetch } = useInventoryStockMovements(activeBranchId, {
+    actor_id: actorId === 'all' ? undefined : actorId,
     inventory_item_id: inventoryItemId === 'all' ? undefined : inventoryItemId,
     category: filter === 'all' ? undefined : filter,
     from_date: fromDate || undefined,
@@ -102,7 +107,7 @@ export function StockChangesView() {
         </span>
       ),
     },
-    { id: 'performed_by', header: 'Recorded By', cell: ({ row }) => row.original.performed_by_name ?? '—' },
+    { id: 'performed_by', header: 'Performed by', cell: ({ row }) => inventoryActorLabel(row.original.performed_by_name, row.original.performed_by_role) },
     {
       id: 'reviewed_by',
       header: 'Reviewed By',
@@ -146,7 +151,12 @@ export function StockChangesView() {
         return '—';
       },
     },
-    { id: 'notes', header: 'Notes', cell: ({ row }) => row.original.notes ?? '—' },
+    {
+      id: 'details',
+      cell: ({ row }) => (
+        <Button variant="ghost" size="sm" onClick={() => setSelectedMovement(row.original)}>Details</Button>
+      ),
+    },
   ];
 
   if (!activeBranchId) {
@@ -195,6 +205,15 @@ export function StockChangesView() {
           </SelectContent>
         </Select>
 
+        <InventoryActorFilter
+          branchId={activeBranchId}
+          value={actorId}
+          onChange={(value) => {
+            setActorId(value);
+            setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+          }}
+        />
+
         <Input
           type="date"
           value={fromDate}
@@ -233,6 +252,7 @@ export function StockChangesView() {
         emptyState={<EmptyState icon={PackageSearch} title="No stock changes yet" description="Stock in, adjustments, waste, transfers, and sale deductions will appear here as they're recorded." />}
       />
 
+      <InventoryMovementDetail movement={selectedMovement} onClose={() => setSelectedMovement(null)} requestBasePath={basePath} />
       <ViewPaymentProofDialog transactionId={viewingProofForTransactionId} onOpenChange={(open) => !open && setViewingProofForTransactionId(null)} />
     </div>
   );

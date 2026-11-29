@@ -118,9 +118,11 @@ export const inventoryApprovalRequestResponseSchema = z.object({
   status: inventoryApprovalStatusSchema,
   submitted_by_user_id: z.uuid(),
   submitted_by_name: z.string().nullable(),
+  submitted_by_role: z.string().nullable().optional(),
   submitted_at: z.iso.datetime(),
   reviewed_by_user_id: z.uuid().nullable(),
   reviewed_by_name: z.string().nullable(),
+  reviewed_by_role: z.string().nullable().optional(),
   reviewed_at: z.iso.datetime().nullable(),
   return_reason: z.string().nullable(),
   applied_movement_id: z.string().nullable(),
@@ -132,6 +134,7 @@ export const inventoryApprovalRequestResponseSchema = z.object({
 
   cancelled_by_user_id: z.uuid().nullable(),
   cancelled_by_name: z.string().nullable(),
+  cancelled_by_role: z.string().nullable().optional(),
   cancelled_at: z.iso.datetime().nullable(),
   cancel_reason: z.string().nullable(),
 });

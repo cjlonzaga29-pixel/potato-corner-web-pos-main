@@ -1,4 +1,5 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma, Role } from '@prisma/client';
+import { readPersonDisplay } from '../../lib/person-display.js';
 import { prisma } from '../../lib/prisma.js';
 import { inventoryStockLockId } from '../../lib/pg-lock.js';
 import type {
@@ -51,6 +52,8 @@ export interface CreateStockMovementInput {
   referenceId?: string;
   notes?: string;
   performedByUserId?: string;
+  performerSnapshot?: { name: string | null; role: Role | null };
+  processedBy?: 'inventory_deduction_worker';
   /** Carrying cost snapshot at movement time — see schema.prisma's InventoryStockMovement doc comment. */
   unitCost?: Prisma.Decimal | null;
   totalCost?: Prisma.Decimal | null;
@@ -83,8 +86,8 @@ export const universalInventoryRepository = {
       orderBy: { name: 'asc' },
     });
   },
-  findCategoryById(id: string) {
-    return prisma.inventoryCategory.findUnique({ where: { id } });
+  findCategoryById(id: string, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).inventoryCategory.findUnique({ where: { id } });
   },
   findCategoryByName(name: string) {
     return prisma.inventoryCategory.findFirst({ where: { name } });
@@ -92,8 +95,8 @@ export const universalInventoryRepository = {
   createCategory(data: CreateInventoryCategoryData) {
     return prisma.inventoryCategory.create({ data });
   },
-  updateCategory(id: string, data: UpdateInventoryCategoryData) {
-    return prisma.inventoryCategory.update({
+  updateCategory(id: string, data: UpdateInventoryCategoryData, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).inventoryCategory.update({
       where: { id },
       data: {
         ...(data.name !== undefined && { name: data.name }),
@@ -111,8 +114,8 @@ export const universalInventoryRepository = {
       orderBy: { code: 'asc' },
     });
   },
-  findUnitById(id: string) {
-    return prisma.unitOfMeasure.findUnique({ where: { id } });
+  findUnitById(id: string, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).unitOfMeasure.findUnique({ where: { id } });
   },
   findUnitByCode(code: string) {
     return prisma.unitOfMeasure.findUnique({ where: { code } });
@@ -128,8 +131,8 @@ export const universalInventoryRepository = {
       },
     });
   },
-  updateUnit(id: string, data: UpdateUnitOfMeasureData) {
-    return prisma.unitOfMeasure.update({
+  updateUnit(id: string, data: UpdateUnitOfMeasureData, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).unitOfMeasure.update({
       where: { id },
       data: {
         ...(data.name !== undefined && { name: data.name }),
@@ -165,8 +168,8 @@ export const universalInventoryRepository = {
       orderBy: { createdAt: 'asc' },
     });
   },
-  findItemConversionById(id: string) {
-    return prisma.inventoryItemUnitConversion.findUnique({ where: { id }, include: itemConversionInclude });
+  findItemConversionById(id: string, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).inventoryItemUnitConversion.findUnique({ where: { id }, include: itemConversionInclude });
   },
   findItemConversion(inventoryItemId: string, fromUnitId: string, toUnitId: string) {
     return prisma.inventoryItemUnitConversion.findUnique({
@@ -179,8 +182,8 @@ export const universalInventoryRepository = {
       include: itemConversionInclude,
     });
   },
-  updateItemConversion(id: string, data: UpdateInventoryItemUnitConversionData) {
-    return prisma.inventoryItemUnitConversion.update({ where: { id }, data: { factor: data.factor }, include: itemConversionInclude });
+  updateItemConversion(id: string, data: UpdateInventoryItemUnitConversionData, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).inventoryItemUnitConversion.update({ where: { id }, data: { factor: data.factor }, include: itemConversionInclude });
   },
   deleteItemConversion(id: string) {
     return prisma.inventoryItemUnitConversion.delete({ where: { id } });
@@ -194,8 +197,8 @@ export const universalInventoryRepository = {
       orderBy: { name: 'asc' },
     });
   },
-  findItemById(id: string) {
-    return prisma.inventoryItem.findFirst({ where: { id, deletedAt: null }, include: inventoryItemInclude });
+  findItemById(id: string, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).inventoryItem.findFirst({ where: { id, deletedAt: null }, include: inventoryItemInclude });
   },
   findItemByName(name: string) {
     return prisma.inventoryItem.findFirst({ where: { name, deletedAt: null } });
@@ -220,8 +223,8 @@ export const universalInventoryRepository = {
       include: inventoryItemInclude,
     });
   },
-  updateItem(id: string, data: UpdateInventoryItemData) {
-    return prisma.inventoryItem.update({
+  updateItem(id: string, data: UpdateInventoryItemData, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).inventoryItem.update({
       where: { id },
       data: {
         ...(data.name !== undefined && { name: data.name }),
@@ -350,7 +353,8 @@ export const universalInventoryRepository = {
     });
   },
 
-  createStockMovement(input: CreateStockMovementInput, tx: Prisma.TransactionClient) {
+  async createStockMovement(input: CreateStockMovementInput, tx: Prisma.TransactionClient) {
+    const actor = input.performerSnapshot ?? await readPersonDisplay(tx, input.performedByUserId);
     return tx.inventoryStockMovement.create({
       data: {
         branchId: input.branchId,
@@ -369,6 +373,9 @@ export const universalInventoryRepository = {
         responsibleUserId: input.responsibleUserId,
         enteredQuantity: input.enteredQuantity,
         enteredUnitId: input.enteredUnitId,
+        performedByName: actor?.name,
+        performedByRole: actor?.role,
+        processedBy: input.processedBy,
         proofKey: input.proofKey,
         proofType: input.proofType,
         recordedAsSupervisorDirect: input.recordedAsSupervisorDirect,
@@ -432,6 +439,20 @@ export const universalInventoryRepository = {
     return prisma.transaction.findMany({ where: { id: { in: ids } }, select: { id: true, transactionNumber: true } });
   },
 
+  findMovementActorIds(branchId: string) {
+    return prisma.inventoryStockMovement.groupBy({
+      by: ['performedByUserId'],
+      where: { branchId, performedByUserId: { not: null } },
+    });
+  },
+
+  findTransferLegs(referenceIds: string[]) {
+    return prisma.inventoryStockMovement.findMany({
+      where: { referenceType: 'transfer', referenceId: { in: referenceIds }, movementType: { in: ['TRANSFER_IN', 'TRANSFER_OUT'] } },
+      select: { referenceId: true, movementType: true, branch: { select: { name: true } } },
+    });
+  },
+
   // --- Cost correction (Receiving Simplification V2 §12-15) ---
 
   /** The one sanctioned direct-mutation path for InventoryStock.unitCost outside the RECEIVING/TRANSFER_IN weighted-average blend. Must be called after lockAndGetStock inside the same transaction. */
@@ -442,7 +463,8 @@ export const universalInventoryRepository = {
     });
   },
 
-  createCostCorrection(data: CreateInventoryCostCorrectionData & { oldUnitCost: Prisma.Decimal | null; quantityOnHand: Prisma.Decimal; valuationDifference: Prisma.Decimal; correctedByUserId: string }, tx: Prisma.TransactionClient) {
+  async createCostCorrection(data: CreateInventoryCostCorrectionData & { oldUnitCost: Prisma.Decimal | null; quantityOnHand: Prisma.Decimal; valuationDifference: Prisma.Decimal; correctedByUserId: string }, tx: Prisma.TransactionClient) {
+    const actor = await readPersonDisplay(tx, data.correctedByUserId);
     return tx.inventoryCostCorrection.create({
       data: {
         branchId: data.branchId,
@@ -454,6 +476,8 @@ export const universalInventoryRepository = {
         reasonCode: data.reasonCode,
         notes: data.notes,
         correctedByUserId: data.correctedByUserId,
+        correctedByName: actor?.name,
+        correctedByRole: actor?.role,
       },
       include: costCorrectionInclude,
     });
@@ -524,6 +548,9 @@ export const universalInventoryRepository = {
         // by this batched mapping before — createStockMovement (the
         // single-row path) always included it.
         responsibleUserId: input.responsibleUserId,
+        performedByName: input.performerSnapshot?.name,
+        performedByRole: input.performerSnapshot?.role,
+        processedBy: input.processedBy,
       })),
     });
   },
@@ -559,6 +586,7 @@ export const universalInventoryRepository = {
     filters: {
       inventoryItemId?: string;
       movementType?: InventoryStockMovementType;
+      actorId?: string;
       /** Restricts to the movement types belonging to this view category — see STOCK_MOVEMENT_CATEGORY_TYPES. Ignored when movementType is also given (that's the more specific filter). */
       category?: InventoryStockMovementCategory;
       fromDate?: Date;
@@ -570,6 +598,7 @@ export const universalInventoryRepository = {
     const where: Prisma.InventoryStockMovementWhereInput = {
       branchId,
       ...(filters.inventoryItemId && { inventoryItemId: filters.inventoryItemId }),
+      ...(filters.actorId && { performedByUserId: filters.actorId }),
       ...(filters.movementType
         ? { movementType: filters.movementType }
         : filters.category === 'extra_supplies'

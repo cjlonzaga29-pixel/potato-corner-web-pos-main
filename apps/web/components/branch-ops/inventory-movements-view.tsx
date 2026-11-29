@@ -11,6 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { DataTable } from '@/components/shared/data-table';
 import { EmptyState } from '@/components/shared/feedback/empty-state';
 import { ViewPaymentProofDialog } from '@/components/shared/transactions/view-payment-proof-dialog';
+import { InventoryActorFilter, inventoryActorLabel } from '@/components/branch-ops/inventory-actor-filter';
+import { InventoryMovementDetail } from '@/components/branch-ops/inventory-movement-detail';
 import { formatDateTime } from '@/lib/utils';
 import { useBranchStore } from '@/stores/branch.store';
 import { useBranchInventoryStock, useInventoryStockMovements } from '@/hooks/queries/use-universal-inventory';
@@ -40,6 +42,8 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
   const { data: stock } = useBranchInventoryStock(activeBranchId);
   const [inventoryItemId, setInventoryItemId] = useState('all');
   const [movementType, setMovementType] = useState('all');
+  const [actorId, setActorId] = useState('all');
+  const [selectedMovement, setSelectedMovement] = useState<InventoryStockMovementResponse | null>(null);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 25 });
@@ -52,6 +56,7 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
   const [viewingProofForTransactionId, setViewingProofForTransactionId] = useState<string | null>(null);
 
   const { data, isLoading, isError, refetch } = useInventoryStockMovements(activeBranchId, {
+    actor_id: actorId === 'all' ? undefined : actorId,
     inventory_item_id: inventoryItemId === 'all' ? undefined : inventoryItemId,
     movement_type: movementType === 'all' ? undefined : (movementType as InventoryStockMovementType),
     // Send the bare Manila business date as-is — the API resolves it to that
@@ -116,8 +121,8 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
     },
     {
       id: 'performed_by',
-      header: 'Recorded By',
-      cell: ({ row }) => row.original.performed_by_name ?? '—',
+      header: 'Performed by',
+      cell: ({ row }) => inventoryActorLabel(row.original.performed_by_name, row.original.performed_by_role),
     },
     {
       id: 'responsible',
@@ -195,7 +200,12 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
         );
       },
     },
-    { id: 'notes', header: 'Notes', cell: ({ row }) => row.original.notes ?? '—' },
+    {
+      id: 'details',
+      cell: ({ row }) => (
+        <Button variant="ghost" size="sm" onClick={() => setSelectedMovement(row.original)}>Details</Button>
+      ),
+    },
   ];
 
   return (
@@ -250,6 +260,15 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
               </SelectContent>
             </Select>
 
+            <InventoryActorFilter
+              branchId={activeBranchId}
+              value={actorId}
+              onChange={(value) => {
+                setActorId(value);
+                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+              }}
+            />
+
             <Input
               type="date"
               value={fromDate}
@@ -286,6 +305,7 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
         </>
       )}
 
+      <InventoryMovementDetail movement={selectedMovement} onClose={() => setSelectedMovement(null)} requestBasePath={pathname?.startsWith('/supervisor/') ? '/supervisor' : undefined} />
       <ViewPaymentProofDialog
         transactionId={viewingProofForTransactionId}
         onOpenChange={(open) => !open && setViewingProofForTransactionId(null)}

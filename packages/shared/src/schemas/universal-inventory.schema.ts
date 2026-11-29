@@ -326,6 +326,10 @@ export const inventoryStockMovementResponseSchema = z.object({
   // reviewer can no longer be resolved. Never the performer/responsible
   // staff name repeated under a different label.
   reviewed_by_name: z.string().nullable().optional(),
+  reviewed_by_role: z.string().nullable().optional(),
+  processed_by: z.string().nullable().optional(),
+  transfer_source: z.string().nullable().optional(),
+  transfer_destination: z.string().nullable().optional(),
   created_at: z.iso.datetime(),
 });
 
@@ -474,6 +478,7 @@ export const inventoryCostCorrectionResponseSchema = z.object({
   proof_url: z.string().nullable(),
   corrected_by_user_id: z.uuid(),
   corrected_by_name: z.string(),
+  corrected_by_role: z.string().nullable().optional(),
   created_at: z.iso.datetime(),
 });
 

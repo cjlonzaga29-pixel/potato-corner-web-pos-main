@@ -1879,6 +1879,9 @@ model InventoryStockMovement {
   referenceId       String?                    @map("reference_id")
   notes             String?
   performedByUserId String?                    @map("performed_by_user_id")
+  performedByName   String?                    @map("performed_by_name")
+  performedByRole   Role?                      @map("performed_by_role")
+  processedBy       String?                    @map("processed_by")
   unitCost          Decimal?                   @map("unit_cost") @db.Decimal(10, 4)
   totalCost         Decimal?                   @map("total_cost") @db.Decimal(12, 4)
   responsibleUserId String?                    @map("responsible_user_id")
@@ -1916,6 +1919,7 @@ model InventoryStockMovement {
   @@index([branchId, inventoryItemId])
   @@index([inventoryItemId])
   @@index([createdAt])
+  @@index([branchId, performedByUserId, createdAt])
   @@map("inventory_stock_movements")
 }
 
@@ -1943,6 +1947,8 @@ model InventoryCostCorrection {
   proofKey            String?         @map("proof_key")
   proofType           ImageProofType? @map("proof_type")
   correctedByUserId   String          @map("corrected_by_user_id")
+  correctedByName     String?         @map("corrected_by_name")
+  correctedByRole     Role?           @map("corrected_by_role")
 
   branch        BranchRecord  @relation(fields: [branchId], references: [id], onDelete: Restrict)
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
@@ -2048,8 +2054,12 @@ model InventoryApprovalRequest {
 
   status            InventoryApprovalStatus @default(PENDING)
   submittedByUserId String                  @map("submitted_by_user_id")
+  submittedByName   String?                 @map("submitted_by_name")
+  submittedByRole   Role?                   @map("submitted_by_role")
   submittedAt       DateTime                @default(now()) @map("submitted_at")
   reviewedByUserId  String?                 @map("reviewed_by_user_id")
+  reviewedByName    String?                 @map("reviewed_by_name")
+  reviewedByRole    Role?                   @map("reviewed_by_role")
   reviewedAt        DateTime?               @map("reviewed_at")
   returnReason      String?                 @map("return_reason")
   appliedMovementId String?                 @map("applied_movement_id")
@@ -2064,6 +2074,8 @@ model InventoryApprovalRequest {
   // approve, but self-cancellation is not specifically denied since
   // cancellation performs no stock mutation -- see service.ts#cancel.
   cancelledByUserId String?   @map("cancelled_by_user_id")
+  cancelledByName   String?   @map("cancelled_by_name")
+  cancelledByRole   Role?     @map("cancelled_by_role")
   cancelledAt       DateTime? @map("cancelled_at")
   cancelReason      String?   @map("cancel_reason")
 
@@ -2250,6 +2262,8 @@ model Transaction {
   branchId                    String                   @map("branch_id")
   shiftId                     String?                  @map("shift_id")
   cashierId                   String                   @map("cashier_id")
+  cashierNameSnapshot         String?                  @map("cashier_name_snapshot")
+  cashierRoleSnapshot         Role?                    @map("cashier_role_snapshot")
   status                      TransactionStatus        @default(completed)
   paymentMethod               PaymentMethod            @map("payment_method")
   subtotal                    Decimal                  @db.Decimal(10, 2)

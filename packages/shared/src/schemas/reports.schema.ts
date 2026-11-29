@@ -1,7 +1,7 @@
 // packages/shared/src/schemas/reports.schema.ts
 import { z } from 'zod';
 import { SALE_CALCULATION_MODES } from '../tax/sale-tax.js';
-import { EXPENSE_CATEGORY, REPORT_TYPE, TRANSACTION_STATUS, PAYMENT_METHOD, type ReportType, type TransactionStatus, type PaymentMethod } from '../constants/status.js';
+import { INVENTORY_STOCK_MOVEMENT_TYPE, EXPENSE_CATEGORY, REPORT_TYPE, TRANSACTION_STATUS, PAYMENT_METHOD, type ReportType, type TransactionStatus, type PaymentMethod } from '../constants/status.js';
 import { MAX_LIST_LIMIT } from '../constants/pagination.js';
 import { discountKeySchema } from '../discounts/discount-display.js';
 
@@ -11,6 +11,8 @@ const paymentMethodValues = Object.values(PAYMENT_METHOD) as [PaymentMethod, ...
 
 export const ReportFiltersSchema = z.object({
   branch_id: z.uuid().optional(),
+  actor_id: z.uuid().optional(),
+  movement_type: z.enum(INVENTORY_STOCK_MOVEMENT_TYPE).optional(),
   date_from: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -259,6 +261,9 @@ export const InventoryMovementReportRowSchema = z.object({
   reference_id: z.string().nullable(),
   notes: z.string().nullable(),
   recorded_by_name: z.string().nullable(),
+  recorded_by_role: z.string().nullable().optional(),
+  approved_by_name: z.string().nullable().optional(),
+  approved_by_role: z.string().nullable().optional(),
   // Who is accountable for the movement (e.g. the staff member who wasted
   // stock or received the delivery) -- distinct from recorded_by_name, which
   // is who keyed the record into the system. Null when the movement type

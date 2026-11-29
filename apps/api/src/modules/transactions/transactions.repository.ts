@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { ImageProofType, PaymentMethod } from '@potato-corner/shared';
+import { readPersonDisplay } from '../../lib/person-display.js';
 import { prisma } from '../../lib/prisma.js';
 import { resolveDateRangeBoundary } from '../../lib/manila-time.js';
 import { discountKeyWhere } from '../../lib/discount-key-where.js';
@@ -341,12 +342,15 @@ export const transactionsRepository = {
    * transaction (see transactions.service.ts createTransaction).
    */
   async createTransaction(data: CreateTransactionRow, tx?: Prisma.TransactionClient) {
-    const run = (client: Prisma.TransactionClient) =>
-      client.transaction.create({
+    const run = async (client: Prisma.TransactionClient) => {
+      const cashier = await readPersonDisplay(client, data.cashierId);
+      return client.transaction.create({
         data: {
           branchId: data.branchId,
           shiftId: data.shiftId,
           cashierId: data.cashierId,
+          cashierNameSnapshot: cashier?.name,
+          cashierRoleSnapshot: cashier?.role,
           transactionNumber: data.receiptNumber,
           paymentMethod: data.paymentMethod,
           subtotal: data.subtotal,
@@ -407,6 +411,7 @@ export const transactionsRepository = {
         },
         include: transactionCreateInclude,
       });
+    };
     if (tx) return run(tx);
     return prisma.$transaction(run);
   },

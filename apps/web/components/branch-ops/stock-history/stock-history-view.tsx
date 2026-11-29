@@ -11,6 +11,7 @@ type StockHistoryTab = 'changes' | 'requests';
 function StockHistoryContent({ basePath }: { basePath: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const requestId = searchParams.get('request_id');
   const tab: StockHistoryTab = searchParams.get('tab') === 'requests' ? 'requests' : 'changes';
 
   function setTab(value: string) {
@@ -33,10 +34,10 @@ function StockHistoryContent({ basePath }: { basePath: string }) {
           <TabsTrigger value="requests">Request History</TabsTrigger>
         </TabsList>
         <TabsContent value="changes" className="mt-4">
-          <StockChangesView />
+          <StockChangesView basePath={basePath} />
         </TabsContent>
         <TabsContent value="requests" className="mt-4">
-          <InventoryApprovalQueue basePath={basePath} />
+          <InventoryApprovalQueue key={requestId} basePath={basePath} initialSelectedId={requestId} />
         </TabsContent>
       </Tabs>
     </div>

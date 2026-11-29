@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useMemo, useState } from 'react';
+import { InventoryActionFilter, InventoryActorFilter, inventoryActorLabel } from '@/components/branch-ops/inventory-actor-filter';
 import { useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -150,7 +151,7 @@ function createInventoryMovementColumns(onViewProof: (row: InventoryMovementRepo
       header: 'Balance After',
       cell: ({ row }) => `${row.original.quantity_after} ${row.original.unit}`,
     },
-    { accessorKey: 'recorded_by_name', header: 'Recorded By', cell: ({ row }) => row.original.recorded_by_name ?? '—' },
+    { accessorKey: 'recorded_by_name', header: 'Performed by', cell: ({ row }) => inventoryActorLabel(row.original.recorded_by_name, row.original.recorded_by_role) },
     {
       accessorKey: 'responsible_user_name',
       header: 'Responsible Staff',
@@ -420,7 +421,20 @@ function AdminReportsPageContent() {
     if (activeDiscountKey && discountCompliance.data && !discountRows.some((r) => r.discount_key === activeDiscountKey)) setDiscountTypeFilter(ALL_DISCOUNT_TYPES);
   }, [activeDiscountKey, discountCompliance.data, discountRows]);
   const discountColumns = useMemo(() => getDiscountBreakdownColumns({ showBranch: true, showProof: true, onViewTransactions: setDiscountDrilldownRow }), []);
-  const inventoryMovement = useInventoryMovementReport(realtimeFilters, activeReport === 'INVENTORY_MOVEMENT');
+  const [movementActor, setMovementActor] = useState('all');
+  const [movementAction, setMovementAction] = useState('all');
+  const [movementPagination, setMovementPagination] = useState({ pageIndex: 0, pageSize: 25 });
+  useEffect(() => setMovementPagination((prev) => ({ ...prev, pageIndex: 0 })), [selectedBranchId, dateFrom, dateTo]);
+  const movementFilters = {
+    actor_id: movementActor === 'all' ? undefined : movementActor,
+    movement_type: movementAction === 'all' ? undefined : movementAction as ExportRequestInput['filters']['movement_type'],
+  };
+  const inventoryMovement = useInventoryMovementReport({
+    ...realtimeFilters,
+    ...movementFilters,
+    page: movementPagination.pageIndex + 1,
+    limit: movementPagination.pageSize,
+  }, activeReport === 'INVENTORY_MOVEMENT' && Boolean(selectedBranchId));
   const inventorySummary = useInventorySummaryReport(realtimeFilters, activeReport === 'INVENTORY_SUMMARY');
   const attendanceSummary = useAttendanceSummaryReport(realtimeFilters, activeReport === 'ATTENDANCE_SUMMARY');
   const [expensesPage, setExpensesPage] = useState(1);
@@ -517,6 +531,7 @@ function AdminReportsPageContent() {
         date_to: dateTo,
         page: 1,
         limit: 100,
+        ...(reportType === 'INVENTORY_MOVEMENT' && movementFilters),
         ...(reportType === 'DISCOUNT_COMPLIANCE' && activeDiscountKey ? { discount_key: activeDiscountKey } : {}),
       },
       format,
@@ -535,7 +550,10 @@ function AdminReportsPageContent() {
       {showPageFilterBar && (
         <ReportFilterBar
           branchId={selectedBranchId}
-          onBranchChange={setSelectedBranchId}
+          onBranchChange={(branchId) => {
+            setSelectedBranchId(branchId);
+            setMovementActor('all');
+          }}
           dateFrom={dateFrom}
           dateTo={dateTo}
           onDateFromChange={setDateFrom}
@@ -714,19 +732,31 @@ function AdminReportsPageContent() {
             </TabsContent>
 
             <TabsContent value="INVENTORY_MOVEMENT">
+              {selectedBranchId && (
+                <div className="flex flex-wrap gap-2">
+                  <InventoryActorFilter branchId={selectedBranchId} value={movementActor} onChange={(value) => {
+                    setMovementActor(value);
+                    setMovementPagination((prev) => ({ ...prev, pageIndex: 0 }));
+                  }} />
+                  <InventoryActionFilter value={movementAction} onChange={(value) => {
+                    setMovementAction(value);
+                    setMovementPagination((prev) => ({ ...prev, pageIndex: 0 }));
+                  }} />
+                </div>
+              )}
               {!selectedBranchId ? (
                 <EmptyState title="Select a branch" description="Choose a branch above to view this report." />
               ) : inventoryMovement.isError ? <ErrorState retry={() => inventoryMovement.refetch()} /> : <>
               <ReportLastUpdated timestamp={inventoryMovement.data?.generated_at} isLoading={inventoryMovement.isLoading} />
               <div className="my-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-                <KpiCard title="Total Movements" value={(inventoryMovement.data?.data ?? []).length} isLoading={inventoryMovement.isLoading} />
+                <KpiCard title="Total Movements" value={inventoryMovement.data?.total ?? 0} isLoading={inventoryMovement.isLoading} />
                 <KpiCard
-                  title="Deliveries / Received"
+                  title="Deliveries on this page"
                   value={(inventoryMovement.data?.data ?? []).filter((r) => r.movement_type === 'RECEIVING').length}
                   isLoading={inventoryMovement.isLoading}
                 />
                 <KpiCard
-                  title="Waste"
+                  title="Waste on this page"
                   value={(inventoryMovement.data?.data ?? []).filter((r) => r.movement_type === 'WASTE').length}
                   isLoading={inventoryMovement.isLoading}
                   tone="warning"
@@ -736,6 +766,9 @@ function AdminReportsPageContent() {
                 stickyHeader
                 columns={createInventoryMovementColumns(setMovementProofRow)}
                 data={inventoryMovement.data?.data ?? []}
+                pagination={movementPagination}
+                onPaginationChange={setMovementPagination}
+                rowCount={inventoryMovement.data?.total ?? 0}
                 isLoading={inventoryMovement.isLoading}
                 emptyState={<EmptyState title="No inventory movements in this range" />}
               />

@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { readPersonDisplay } from '../../lib/person-display.js';
 import { prisma } from '../../lib/prisma.js';
 import type { ImageProofType } from '@potato-corner/shared';
 import type { InventoryApprovalOperation, InventoryApprovalTarget, ListApprovalFilters } from './inventory-approval.types.js';
@@ -36,8 +37,11 @@ export interface CreateApprovalRequestInput {
 }
 
 export const inventoryApprovalRepository = {
-  createMany(inputs: CreateApprovalRequestInput[], tx?: Prisma.TransactionClient) {
-    return (tx ?? prisma).inventoryApprovalRequest.createMany({
+  async createMany(inputs: CreateApprovalRequestInput[], tx?: Prisma.TransactionClient) {
+    const write = async (client: Prisma.TransactionClient) => {
+      const ids = [...new Set(inputs.map((input) => input.submittedByUserId))];
+      const actors = new Map(await Promise.all(ids.map(async (id) => [id, await readPersonDisplay(client, id)] as const)));
+      return client.inventoryApprovalRequest.createMany({
       data: inputs.map((input) => ({
         id: input.id,
         rootRequestId: input.rootRequestId,
@@ -60,6 +64,8 @@ export const inventoryApprovalRepository = {
         reasonCode: input.reasonCode ?? null,
         notes: input.notes ?? null,
         submittedByUserId: input.submittedByUserId,
+        submittedByName: actors.get(input.submittedByUserId)?.name,
+        submittedByRole: actors.get(input.submittedByUserId)?.role,
         responsibleStaffUserId: input.responsibleStaffUserId ?? null,
         responsibleStaffName: input.responsibleStaffName ?? null,
         pinVerifiedAt: input.pinVerifiedAt ?? null,
@@ -67,7 +73,9 @@ export const inventoryApprovalRepository = {
         proofKey: input.proofKey ?? null,
         proofType: input.proofType ?? null,
       })),
-    });
+      });
+    };
+    return tx ? write(tx) : prisma.$transaction(write);
   },
 
   findById(id: string, tx?: Prisma.TransactionClient) {
@@ -127,9 +135,10 @@ export const inventoryApprovalRepository = {
     reviewedByUserId: string,
     tx: Prisma.TransactionClient,
   ): Promise<boolean> {
+    const actor = await readPersonDisplay(tx, reviewedByUserId);
     const { count } = await tx.inventoryApprovalRequest.updateMany({
       where: { id, revisionNumber, status: 'PENDING' },
-      data: { status: 'APPROVED', reviewedByUserId, reviewedAt: new Date() },
+      data: { status: 'APPROVED', reviewedByUserId, reviewedByName: actor?.name, reviewedByRole: actor?.role, reviewedAt: new Date() },
     });
     return count === 1;
   },
@@ -145,11 +154,14 @@ export const inventoryApprovalRepository = {
   },
 
   async markReturnedIfPending(id: string, revisionNumber: number, reviewedByUserId: string, returnReason: string): Promise<boolean> {
-    const { count } = await prisma.inventoryApprovalRequest.updateMany({
+    return prisma.$transaction(async (tx) => {
+      const actor = await readPersonDisplay(tx, reviewedByUserId);
+      const { count } = await tx.inventoryApprovalRequest.updateMany({
       where: { id, revisionNumber, status: 'PENDING' },
-      data: { status: 'RETURNED', reviewedByUserId, reviewedAt: new Date(), returnReason },
+      data: { status: 'RETURNED', reviewedByUserId, reviewedByName: actor?.name, reviewedByRole: actor?.role, reviewedAt: new Date(), returnReason },
+      });
+      return count === 1;
     });
-    return count === 1;
   },
 
   /**
@@ -172,9 +184,10 @@ export const inventoryApprovalRepository = {
     cancelReason: string,
     tx: Prisma.TransactionClient,
   ): Promise<boolean> {
+    const actor = await readPersonDisplay(tx, cancelledByUserId);
     const { count } = await tx.inventoryApprovalRequest.updateMany({
       where: { id, revisionNumber, status: { in: ['PENDING', 'RETURNED'] } },
-      data: { status: 'CANCELLED', cancelledByUserId, cancelledAt: new Date(), cancelReason },
+      data: { status: 'CANCELLED', cancelledByUserId, cancelledByName: actor?.name, cancelledByRole: actor?.role, cancelledAt: new Date(), cancelReason },
     });
     return count === 1;
   },
@@ -199,7 +212,7 @@ export const inventoryApprovalRepository = {
     if (movementIds.length === 0) return Promise.resolve([]);
     return prisma.inventoryApprovalRequest.findMany({
       where: { appliedMovementId: { in: movementIds }, target: 'UNIVERSAL_ITEM' },
-      select: { id: true, appliedMovementId: true, reviewedByUserId: true, reviewedAt: true },
+      select: { id: true, appliedMovementId: true, reviewedByUserId: true, reviewedByName: true, reviewedByRole: true, reviewedAt: true },
     });
   },
 };

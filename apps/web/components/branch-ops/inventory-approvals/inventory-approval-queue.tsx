@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DataTable } from '@/components/shared/data-table';
 import { EmptyState } from '@/components/shared/feedback/empty-state';
+import { inventoryActorLabel } from '@/components/branch-ops/inventory-actor-filter';
 import { formatDateTime } from '@/lib/utils';
 import { useBranchStore } from '@/stores/branch.store';
 import { useInventoryApprovalRealtimeSync, useInventoryApprovals, type InventoryApprovalStatusFilter } from '@/hooks/queries/use-inventory-approvals';
@@ -29,10 +30,10 @@ const OPERATION_LABELS: Record<string, string> = {
  * see inventory-approval.service.ts#listRequests); supervisor/admin see
  * the full review queue for branches they have access to.
  */
-export function InventoryApprovalQueue({ basePath: _basePath }: { basePath: string }) {
+export function InventoryApprovalQueue({ basePath: _basePath, initialSelectedId = null }: { basePath: string; initialSelectedId?: string | null }) {
   const activeBranchId = useBranchStore((s) => s.activeBranchId);
-  const [status, setStatus] = useState<InventoryApprovalStatusFilter>('PENDING');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [status, setStatus] = useState<InventoryApprovalStatusFilter>(initialSelectedId ? 'APPROVED' : 'PENDING');
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   useInventoryApprovalRealtimeSync(activeBranchId);
   const { data, isLoading, isFetching, isError, refetch } = useInventoryApprovals(activeBranchId, status);
 
@@ -67,7 +68,7 @@ export function InventoryApprovalQueue({ basePath: _basePath }: { basePath: stri
         return <span className="tabular-nums">{value ?? '—'}</span>;
       },
     },
-    { id: 'recorded_by', header: 'Recorded By', cell: ({ row }) => row.original.submitted_by_name ?? 'Not recorded' },
+    { id: 'recorded_by', header: 'Recorded By', cell: ({ row }) => inventoryActorLabel(row.original.submitted_by_name, row.original.submitted_by_role) },
     // POS-PERF-P33R — responsible_staff_name/pin_verified_at (Identity
     // Status column below) are a verified identity, resolved from a PIN
     // token; staff_involved_name is separate, free-text, and never implies
@@ -87,7 +88,7 @@ export function InventoryApprovalQueue({ basePath: _basePath }: { basePath: stri
     },
     ...(status === 'APPROVED'
       ? [
-          { id: 'reviewed_by', header: 'Reviewed By', cell: ({ row }: { row: { original: InventoryApprovalRequestResponse } }) => row.original.reviewed_by_name ?? '—' },
+          { id: 'reviewed_by', header: 'Reviewed By', cell: ({ row }: { row: { original: InventoryApprovalRequestResponse } }) => inventoryActorLabel(row.original.reviewed_by_name, row.original.reviewed_by_role) },
           { id: 'reviewed_at', header: 'Approved At', cell: ({ row }: { row: { original: InventoryApprovalRequestResponse } }) => (row.original.reviewed_at ? formatDateTime(row.original.reviewed_at) : '—') },
         ]
       : []),

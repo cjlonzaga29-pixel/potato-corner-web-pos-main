@@ -1,3 +1,4 @@
+import { ROLE_LABELS } from '@potato-corner/shared';
 // apps/api/src/modules/reports/reports.columns.ts
 import { reportsRepository } from './reports.repository.js';
 import type { ReportColumn, ReportFilters, DailySalesTransactionRow } from './reports.types.js';
@@ -129,7 +130,8 @@ export const REPORT_COLUMNS: Record<ReportType, ReportColumn<Record<string, unkn
     { key: 'quantity_after', header: 'After' },
     { key: 'unit_cost', header: 'Unit Cost' },
     { key: 'total_cost', header: 'Total Cost' },
-    { key: 'recorded_by_name', header: 'Recorded By' },
+    { key: 'recorded_by_name', header: 'Performed By' },
+    { key: 'approved_by_name', header: 'Approved By', omitWhenEmpty: true },
     { key: 'responsible_user_name', header: 'Responsible Staff' },
     // Yes/No only — never the storage key or a signed URL (same rule as
     // DISCOUNT_COMPLIANCE_TRANSACTION_COLUMNS's discount_proof_available
@@ -258,6 +260,12 @@ export const REPORT_COLUMNS: Record<ReportType, ReportColumn<Record<string, unkn
   ],
 };
 
+function formatInventoryActor(name: string | null | undefined, role: string | null | undefined) {
+  if (!name) return null;
+  const label = role ? (ROLE_LABELS[role as keyof typeof ROLE_LABELS] ?? role) : null;
+  return label ? `${name} (${label})` : name;
+}
+
 export async function getReportRows(reportType: ReportType, filters: ReportFilters): Promise<Record<string, unknown>[]> {
   switch (reportType) {
     case 'DAILY_SALES':
@@ -271,7 +279,11 @@ export async function getReportRows(reportType: ReportType, filters: ReportFilte
     case 'DISCOUNT_COMPLIANCE':
       return reportsRepository.getDiscountCompliance(filters);
     case 'INVENTORY_MOVEMENT':
-      return reportsRepository.getInventoryMovement(filters);
+      return (await reportsRepository.getInventoryMovement(filters)).map((row) => ({
+        ...row,
+        recorded_by_name: formatInventoryActor(row.recorded_by_name, row.recorded_by_role) ?? 'Not recorded',
+        approved_by_name: formatInventoryActor(row.approved_by_name, row.approved_by_role),
+      }));
     case 'INVENTORY_CONSUMPTION_SUMMARY':
       return reportsRepository.getInventoryConsumptionSummary(filters);
     // INVENTORY_SUMMARY has no flat-row shape (TASK 157 split it into two

@@ -780,6 +780,12 @@ describe('reportsService.requestExport', () => {
       const repository = reportsRepository as unknown as Record<string, ReturnType<typeof vi.fn>>;
       repository[method]?.mockResolvedValue(Array.from({ length: 101 }, () => row));
 
+      if (reportType === 'INVENTORY_MOVEMENT') {
+        const { getReportRows } = await import('./reports.columns.js');
+        const actual = await vi.importActual<typeof import('./reports.columns.js')>('./reports.columns.js');
+        vi.mocked(getReportRows).mockImplementationOnce(actual.getReportRows);
+      }
+
       const result = await reportsService.requestExport(reportType, { branchId: 'b1', page: 7, limit: 1 }, 'pdf', 'user-1', 'supervisor', 'b1');
 
       if (result.kind !== 'file') throw new Error('expected file result');

@@ -360,6 +360,7 @@ describe.skipIf(!isLocalDatabase)('P59 Supervisor report coverage (real Express 
     await prisma.attendanceRecord.createMany({ data: Array.from({ length: 3 }, () => attendance(ids.otherBranch, ids.otherStaff)) });
 
     const exactMovement = await exportFile('INVENTORY_MOVEMENT', 'pdf');
+    expect(exactMovement.status).toBe(200);
     expect(exactMovement.disposition).not.toContain('PARTIAL');
     expect(pdfText(exactMovement.bytes)).toContain('Coverage: all 100 matching stock movements');
     const exactAttendance = await exportFile('ATTENDANCE_SUMMARY', 'pdf');

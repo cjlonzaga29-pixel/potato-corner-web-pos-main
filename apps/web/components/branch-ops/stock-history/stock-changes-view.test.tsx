@@ -46,6 +46,7 @@ vi.mock('@/stores/branch.store', () => ({
 }));
 
 vi.mock('@/hooks/queries/use-universal-inventory', () => ({
+  useInventoryMovementActors: () => ({ data: [] }),
   useBranchInventoryStock: mockUseBranchInventoryStock,
   useInventoryStockMovements: mockUseInventoryStockMovements,
 }));

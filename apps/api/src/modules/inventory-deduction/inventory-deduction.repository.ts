@@ -139,7 +139,7 @@ export const inventoryDeductionRepository = {
           }),
           tx.transaction.findUnique({
             where: { id: params.transactionId },
-            select: { cashierId: true, notes: true },
+            select: { cashierId: true, notes: true, cashierNameSnapshot: true, cashierRoleSnapshot: true },
           }),
         ]);
         const totals = totalsFromSnapshots(items);
@@ -222,6 +222,8 @@ export const inventoryDeductionRepository = {
             // there is no separate accountable party distinct from the
             // cashier the way WASTE has one.
             performedByUserId: sale?.cashierId,
+            processedBy: 'inventory_deduction_worker',
+            performerSnapshot: sale ? { name: sale.cashierNameSnapshot, role: sale.cashierRoleSnapshot } : undefined,
             responsibleUserId: sale?.cashierId,
             notes: sale?.notes ?? undefined,
           });

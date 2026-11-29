@@ -120,6 +120,7 @@ export const STOCK_MOVEMENT_CATEGORY_TYPES: Record<InventoryStockMovementCategor
 export type InventoryProofType = 'live_capture' | 'gallery_upload';
 
 export interface ReceiveInventoryStockData {
+  responsibleUserId?: string;
   branchId: string;
   inventoryItemId: string;
   quantity: number;
@@ -128,7 +129,6 @@ export interface ReceiveInventoryStockData {
   enteredUnitId?: string;
   deliveryReference?: string;
   notes?: string;
-  performedByUserId?: string;
   /** POS-PERF-P29 — supervisor/admin direct-record path only; see schema.prisma's InventoryStockMovement doc comment. */
   recordedAsSupervisorDirect?: boolean;
   responsibleStaffName?: string;
@@ -138,12 +138,12 @@ export interface ReceiveInventoryStockData {
 }
 
 export interface AdjustInventoryStockData {
+  responsibleUserId?: string;
   branchId: string;
   inventoryItemId: string;
   quantityDelta: number;
   reasonCode: string;
   notes?: string;
-  performedByUserId?: string;
   recordedAsSupervisorDirect?: boolean;
   responsibleStaffName?: string;
   pinVerifiedAt?: Date;
@@ -162,7 +162,6 @@ export interface WasteInventoryStockData {
   /** Accountable staff member for this waste — must be an active user assigned to branchId. Distinct from performedByUserId ("recorded by"). POS-PERF-P33: optional now that inventory-PIN identification is no longer required for supervisor/admin direct writes. */
   responsibleUserId?: string;
   notes?: string;
-  performedByUserId?: string;
   /** POS-PERF-P29 — supervisor/admin direct-record path only; see schema.prisma's InventoryStockMovement doc comment. */
   recordedAsSupervisorDirect?: boolean;
   responsibleStaffName?: string;
@@ -179,14 +178,12 @@ export interface TransferInventoryStockData {
   inventoryItemId: string;
   quantity: number;
   notes?: string;
-  performedByUserId?: string;
 }
 
 export interface PhysicalCountInventoryStockData {
   branchId: string;
   counts: { inventoryItemId: string; countedQuantity: number }[];
   notes?: string;
-  performedByUserId?: string;
 }
 
 export interface CreateInventoryCostCorrectionData {

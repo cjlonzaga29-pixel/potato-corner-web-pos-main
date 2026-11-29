@@ -10,6 +10,8 @@ import { availableStock, classifyStockStatus } from './stock-classification.js';
 import { stockAvailabilityService } from '../stock-availability/stock-availability.service.js';
 import type { BranchRecipeShortages, RecipeShortage } from '../stock-availability/stock-availability.types.js';
 import { branchesRepository } from '../branches/branches.repository.js';
+import { personDisplayName, readPersonDisplay } from '../../lib/person-display.js';
+import { auditOutboxRepository } from '../audit-outbox/audit-outbox.repository.js';
 import { recordAuditLog } from '../../middleware/audit-log.js';
 import { hasSharedCatalogAuthority } from '../../lib/catalog-authority.js';
 import { notifyBranch, notifySuperAdmin } from '../../lib/notify.js';
@@ -270,6 +272,9 @@ interface StockMovementRow {
   referenceId: string | null;
   notes: string | null;
   performedByUserId: string | null;
+  performedByName?: string | null;
+  performedByRole?: string | null;
+  processedBy?: string | null;
   unitCost: { toNumber(): number } | null;
   totalCost: { toNumber(): number } | null;
   responsibleUserId: string | null;
@@ -301,6 +306,9 @@ function toStockMovementResponse(
     receiptNumber?: string | null;
     linkedRequestId?: string | null;
     reviewedByName?: string | null;
+    reviewedByRole?: string | null;
+    transferSource?: string;
+    transferDestination?: string;
   },
 ) {
   return {
@@ -325,9 +333,10 @@ function toStockMovementResponse(
     entered_unit_id: row.enteredUnitId,
     entered_unit_code: row.enteredUnit?.code ?? null,
     proof_url: enrichment?.proofUrl ?? null,
-    performed_by_name: enrichment?.performedByName ?? null,
-    performed_by_role: enrichment?.performedByRole ?? null,
-    responsible_user_name: enrichment?.responsibleUserName ?? null,
+    performed_by_name: row.performedByName ?? enrichment?.performedByName ?? null,
+    performed_by_role: row.performedByRole ?? enrichment?.performedByRole ?? null,
+    processed_by: row.processedBy ?? null,
+    responsible_user_name: (row.pinVerifiedAt ? row.responsibleStaffName : null) ?? enrichment?.responsibleUserName ?? null,
     receipt_number: enrichment?.receiptNumber ?? null,
     recorded_as_supervisor_direct: row.recordedAsSupervisorDirect,
     responsible_staff_name: row.responsibleStaffName,
@@ -336,6 +345,9 @@ function toStockMovementResponse(
     staff_involved_name: row.staffInvolvedName,
     linked_request_id: enrichment?.linkedRequestId ?? null,
     reviewed_by_name: enrichment?.reviewedByName ?? null,
+    reviewed_by_role: enrichment?.reviewedByRole ?? null,
+    transfer_source: enrichment?.transferSource ?? null,
+    transfer_destination: enrichment?.transferDestination ?? null,
     created_at: row.createdAt.toISOString(),
   };
 }
@@ -354,10 +366,12 @@ interface CostCorrectionRow {
   notes: string | null;
   proofKey: string | null;
   correctedByUserId: string;
+  correctedByName?: string | null;
+  correctedByRole?: string | null;
   createdAt: Date;
 }
 
-function toCostCorrectionResponse(row: CostCorrectionRow, enrichment: { correctedByName: string | null; proofUrl: string | null }) {
+function toCostCorrectionResponse(row: CostCorrectionRow, enrichment: { correctedByName: string | null; correctedByRole?: string; proofUrl: string | null }) {
   return {
     id: row.id,
     branch_id: row.branchId,
@@ -372,7 +386,8 @@ function toCostCorrectionResponse(row: CostCorrectionRow, enrichment: { correcte
     notes: row.notes,
     proof_url: enrichment.proofUrl,
     corrected_by_user_id: row.correctedByUserId,
-    corrected_by_name: enrichment.correctedByName ?? '',
+    corrected_by_name: row.correctedByName ?? enrichment.correctedByName ?? 'Not recorded',
+    corrected_by_role: row.correctedByRole ?? enrichment.correctedByRole ?? null,
     created_at: row.createdAt.toISOString(),
   };
 }
@@ -500,6 +515,7 @@ export async function notifyIfLowStock(params: {
 export async function applyReceivingInTx(
   tx: Prisma.TransactionClient,
   params: {
+    responsibleUserId?: string;
     branchId: string;
     inventoryItemId: string;
     baseUnitId: string;
@@ -509,6 +525,7 @@ export async function applyReceivingInTx(
     deliveryReference?: string;
     notes?: string;
     performedByUserId: string;
+    performerSnapshot?: import('./universal-inventory.repository.js').CreateStockMovementInput['performerSnapshot'];
     enteredQuantity: number;
     enteredUnitId: string;
     proofKey?: string;
@@ -542,6 +559,8 @@ export async function applyReceivingInTx(
       referenceId: params.deliveryReference,
       notes: params.notes,
       performedByUserId: params.performedByUserId,
+      performerSnapshot: params.performerSnapshot,
+      responsibleUserId: params.responsibleUserId,
       unitCost: params.unitCostPerBaseUnit,
       totalCost: params.totalCost,
       enteredQuantity: params.enteredQuantity,
@@ -559,6 +578,7 @@ export async function applyReceivingInTx(
 export async function applyAdjustmentInTx(
   tx: Prisma.TransactionClient,
   params: {
+    responsibleUserId?: string;
     branchId: string;
     inventoryItemId: string;
     baseUnitId: string;
@@ -566,6 +586,7 @@ export async function applyAdjustmentInTx(
     reasonCode: string;
     notes?: string;
     performedByUserId: string;
+    performerSnapshot?: import('./universal-inventory.repository.js').CreateStockMovementInput['performerSnapshot'];
     proofKey?: string;
     proofType?: InventoryProofType;
     recordedAsSupervisorDirect?: boolean;
@@ -598,6 +619,8 @@ export async function applyAdjustmentInTx(
       unitId: params.baseUnitId,
       notes: `Reason: ${params.reasonCode}${params.notes ? ` — ${params.notes}` : ''}`,
       performedByUserId: params.performedByUserId,
+      performerSnapshot: params.performerSnapshot,
+      responsibleUserId: params.responsibleUserId,
       proofKey: params.proofKey,
       proofType: params.proofType,
       recordedAsSupervisorDirect: params.recordedAsSupervisorDirect,
@@ -627,6 +650,7 @@ export async function applyWasteInTx(
     reasonCode: string;
     notes?: string;
     performedByUserId: string;
+    performerSnapshot?: import('./universal-inventory.repository.js').CreateStockMovementInput['performerSnapshot'];
     responsibleUserId?: string;
     enteredQuantity: number;
     enteredUnitId: string;
@@ -664,6 +688,7 @@ export async function applyWasteInTx(
       unitId: params.baseUnitId,
       notes: `Reason: ${params.reasonCode}${params.notes ? ` — ${params.notes}` : ''}`,
       performedByUserId: params.performedByUserId,
+      performerSnapshot: params.performerSnapshot,
       responsibleUserId: params.responsibleUserId,
       enteredQuantity: params.enteredQuantity,
       enteredUnitId: params.enteredUnitId,
@@ -697,6 +722,7 @@ export async function applyPhysicalCountLineInTx(
     countedQuantity: number;
     notes?: string;
     performedByUserId: string;
+    performerSnapshot?: import('./universal-inventory.repository.js').CreateStockMovementInput['performerSnapshot'];
     expectedStockVersion?: number;
   },
 ) {
@@ -738,12 +764,41 @@ export async function applyPhysicalCountLineInTx(
         unitId: params.baseUnitId,
         notes: params.notes,
         performedByUserId: params.performedByUserId,
+      performerSnapshot: params.performerSnapshot,
       },
       tx,
     );
   }
 
   return { previousQuantity: quantityBefore.toNumber(), variance: varianceAmount.toNumber(), movement };
+}
+
+async function auditSetupEdit<T extends Record<string, unknown>>(
+  entry: { action: string; entityType: string; entityId: string; actor: ActorContext; ipAddress: string | null },
+  fields: readonly (keyof T & string)[],
+  edit: (tx: Prisma.TransactionClient) => Promise<{ before: T; after: T }>,
+) {
+  return prisma.$transaction(async (tx) => {
+    const { before, after } = await edit(tx);
+    const changed = fields.filter((field) => before[field] !== after[field]);
+    if (changed.length > 0) {
+      const editor = await readPersonDisplay(tx, entry.actor.id);
+      await auditOutboxRepository.enqueue(tx, [{
+        action: entry.action,
+        entityType: entry.entityType,
+        entityId: entry.entityId,
+        actorId: entry.actor.id,
+        actorRole: entry.actor.role,
+        ipAddress: entry.ipAddress,
+        beforeState: Object.fromEntries(changed.map((field) => [field, before[field]])),
+        afterState: {
+          ...Object.fromEntries(changed.map((field) => [field, after[field]])),
+          editor_name: editor?.name ?? null,
+        },
+      }]);
+    }
+    return after;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 export const universalInventoryService = {
@@ -783,21 +838,16 @@ export const universalInventoryService = {
       throw new UniversalInventoryError('CATEGORY_UPDATE_FORBIDDEN', 'You may only edit an inventory category an active branch assignment gives you authority over', 403);
     }
 
-    const category = await repo.updateCategory(id, data);
-    const response = toCategoryResponse(category);
-
-    await recordAuditLog({
-      action: 'INVENTORY_CATEGORY_UPDATED',
-      entityType: 'inventory_category',
-      entityId: category.id,
-      actorId: actor.id,
-      actorRole: actor.role,
-      beforeState: toCategoryResponse(before),
-      afterState: response,
-      ipAddress,
-    });
-
-    return response;
+    return auditSetupEdit(
+      { action: 'INVENTORY_CATEGORY_UPDATED', entityType: 'inventory_category', entityId: id, actor, ipAddress },
+      ['name', 'code', 'description', 'is_active'],
+      async (tx) => {
+        const current = await repo.findCategoryById(id, tx);
+        if (!current) throw new UniversalInventoryError('CATEGORY_NOT_FOUND', 'Inventory category not found', 404);
+        const updated = await repo.updateCategory(id, data, tx);
+        return { before: toCategoryResponse(current), after: toCategoryResponse(updated) };
+      },
+    );
   },
 
   // --- Units of measure ---
@@ -834,21 +884,16 @@ export const universalInventoryService = {
       throw new UniversalInventoryError('UNIT_UPDATE_FORBIDDEN', 'You may only edit a unit of measure an active branch assignment gives you authority over', 403);
     }
 
-    const unit = await repo.updateUnit(id, data);
-    const response = toUnitResponse(unit);
-
-    await recordAuditLog({
-      action: 'UNIT_OF_MEASURE_UPDATED',
-      entityType: 'unit_of_measure',
-      entityId: unit.id,
-      actorId: actor.id,
-      actorRole: actor.role,
-      beforeState: toUnitResponse(before),
-      afterState: response,
-      ipAddress,
-    });
-
-    return response;
+    return auditSetupEdit(
+      { action: 'UNIT_OF_MEASURE_UPDATED', entityType: 'unit_of_measure', entityId: id, actor, ipAddress },
+      ['name', 'is_active'],
+      async (tx) => {
+        const current = await repo.findUnitById(id, tx);
+        if (!current) throw new UniversalInventoryError('UNIT_NOT_FOUND', 'Unit of measure not found', 404);
+        const updated = await repo.updateUnit(id, data, tx);
+        return { before: toUnitResponse(current), after: toUnitResponse(updated) };
+      },
+    );
   },
 
   // --- Unit conversions ---
@@ -965,21 +1010,16 @@ export const universalInventoryService = {
       throw new UniversalInventoryError('INVENTORY_ITEM_UPDATE_FORBIDDEN', 'You may only edit a unit conversion on an inventory item an active branch assignment gives you authority over', 403);
     }
 
-    const conversion = await repo.updateItemConversion(id, data);
-    const response = toItemConversionResponse(conversion);
-
-    await recordAuditLog({
-      action: 'INVENTORY_ITEM_UNIT_CONVERSION_UPDATED',
-      entityType: 'inventory_item_unit_conversion',
-      entityId: conversion.id,
-      actorId: actor.id,
-      actorRole: actor.role,
-      beforeState: toItemConversionResponse(before),
-      afterState: response,
-      ipAddress,
-    });
-
-    return response;
+    return auditSetupEdit(
+      { action: 'INVENTORY_ITEM_UNIT_CONVERSION_UPDATED', entityType: 'inventory_item_unit_conversion', entityId: id, actor, ipAddress },
+      ['factor'],
+      async (tx) => {
+        const current = await repo.findItemConversionById(id, tx);
+        if (!current) throw new UniversalInventoryError('ITEM_CONVERSION_NOT_FOUND', 'Inventory item unit conversion not found', 404);
+        const updated = await repo.updateItemConversion(id, data, tx);
+        return { before: toItemConversionResponse(current), after: toItemConversionResponse(updated) };
+      },
+    );
   },
 
   async deleteItemConversion(inventoryItemId: string, id: string, actor: ActorContext, ipAddress: string | null) {
@@ -1115,21 +1155,16 @@ export const universalInventoryService = {
       if (!category) throw new UniversalInventoryError('CATEGORY_NOT_FOUND', 'category_id does not exist', 404);
     }
 
-    const item = await repo.updateItem(id, data);
-    const response = toItemResponse(item);
-
-    await recordAuditLog({
-      action: 'INVENTORY_ITEM_UPDATED',
-      entityType: 'inventory_item',
-      entityId: item.id,
-      actorId: actor.id,
-      actorRole: actor.role,
-      beforeState: toItemResponse(before),
-      afterState: response,
-      ipAddress,
-    });
-
-    return response;
+    return auditSetupEdit(
+      { action: 'INVENTORY_ITEM_UPDATED', entityType: 'inventory_item', entityId: id, actor, ipAddress },
+      ['name', 'sku', 'barcode', 'category_id', 'track_inventory'],
+      async (tx) => {
+        const current = await repo.findItemById(id, tx);
+        if (!current) throw new UniversalInventoryError('INVENTORY_ITEM_NOT_FOUND', 'Inventory item not found', 404);
+        const updated = await repo.updateItem(id, data, tx);
+        return { before: toItemResponse(current), after: toItemResponse(updated) };
+      },
+    );
   },
 
   // --- Branch assignment (R2) ---
@@ -1221,11 +1256,20 @@ export const universalInventoryService = {
     return { branch_id: branchId, alerts, recipe_shortages: recipeShortages, setup_issues: toRecipeSetupIssues(shortages) };
   },
 
+  async listMovementActors(branchId: string) {
+    const actors = await repo.findMovementActorIds(branchId);
+    const people = await repo.findUsersByIds(actors.flatMap(({ performedByUserId }) => performedByUserId ? [performedByUserId] : []));
+    return people
+      .map((person) => ({ id: person.id, name: personDisplayName(person), role: person.role }))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  },
+
   async getStockMovements(
     branchId: string,
     filters: {
       inventoryItemId?: string;
       movementType?: InventoryStockMovementType;
+      actorId?: string;
       category?: InventoryStockMovementCategory;
       fromDate?: Date;
       toDate?: Date;
@@ -1234,6 +1278,10 @@ export const universalInventoryService = {
     },
   ) {
     const { movements, total } = await repo.findStockMovements(branchId, filters);
+    const transferIds = [...new Set(movements.flatMap((m) => m.referenceType === 'transfer' && m.referenceId ? [m.referenceId] : []))];
+    const transferLegs = transferIds.length > 0 ? await repo.findTransferLegs(transferIds) : [];
+    const transferSource = new Map(transferLegs.filter((m) => m.movementType === 'TRANSFER_OUT').map((m) => [m.referenceId, m.branch.name]));
+    const transferDestination = new Map(transferLegs.filter((m) => m.movementType === 'TRANSFER_IN').map((m) => [m.referenceId, m.branch.name]));
 
     // Batch-resolve performer/responsible names and signed proof URLs — only
     // for rows that actually need them, so a page with no photos/no waste
@@ -1277,22 +1325,24 @@ export const universalInventoryService = {
     const movementIds = movements.map((m) => m.id);
     const linkedRequests = await inventoryApprovalRepository.findByAppliedMovementIds(movementIds);
     const requestIdByMovementId = new Map(linkedRequests.map((r) => [r.appliedMovementId as string, r.id]));
-    const reviewedByUserIdByMovementId = new Map(
-      linkedRequests.filter((r) => r.reviewedByUserId !== null).map((r) => [r.appliedMovementId as string, r.reviewedByUserId as string]),
-    );
+    const requestByMovementId = new Map(linkedRequests.map((r) => [r.appliedMovementId, r]));
     const reviewerIds = Array.from(new Set(linkedRequests.map((r) => r.reviewedByUserId).filter((id): id is string => id !== null)));
-    const reviewerNameById = new Map((await repo.findUsersByIds(reviewerIds)).map((u) => [u.id, `${u.firstName} ${u.lastName}`]));
+    const reviewers = new Map((await repo.findUsersByIds(reviewerIds)).map((u) => [u.id, u]));
 
     const enrichedMovements = await Promise.all(
       movements.map(async (m) => {
         const proofKey =
           m.proofKey ?? (m.referenceType === 'transfer' && m.referenceId ? (siblingProofKeyByReferenceId.get(m.referenceId) ?? null) : null);
-        const reviewedByUserId = reviewedByUserIdByMovementId.get(m.id) ?? null;
+        const request = requestByMovementId.get(m.id);
+        const reviewer = request?.reviewedByUserId ? reviewers.get(request.reviewedByUserId) : undefined;
         return toStockMovementResponse(m, {
-          reviewedByName: reviewedByUserId ? (reviewerNameById.get(reviewedByUserId) ?? null) : null,
+          reviewedByName: request?.reviewedByName ?? (reviewer ? `${reviewer.firstName} ${reviewer.lastName}` : null),
+          reviewedByRole: request?.reviewedByRole ?? reviewer?.role,
           // Same reasoning as inventory-approval.service.ts's toResponse: one
           // row's unsignable proof object must not fail the whole page.
           proofUrl: proofKey ? await getSignedInventoryProofUrl(proofKey).catch(() => null) : null,
+          transferSource: m.referenceType === 'transfer' ? transferSource.get(m.referenceId) : undefined,
+          transferDestination: m.referenceType === 'transfer' ? transferDestination.get(m.referenceId) : undefined,
           performedByName: m.performedByUserId ? (nameById.get(m.performedByUserId) ?? null) : null,
           performedByRole: m.performedByUserId ? (roleById.get(m.performedByUserId) ?? null) : null,
           responsibleUserName: m.responsibleUserId ? (nameById.get(m.responsibleUserId) ?? null) : null,
@@ -1343,7 +1393,8 @@ export const universalInventoryService = {
         totalCost,
         deliveryReference: data.deliveryReference,
         notes: data.notes,
-        performedByUserId: data.performedByUserId ?? actor.id,
+        performedByUserId: actor.id,
+        responsibleUserId: data.responsibleUserId,
         enteredQuantity: data.quantity,
         enteredUnitId: data.enteredUnitId ?? item.baseUnitId,
         proofKey: data.proofKey,
@@ -1388,7 +1439,8 @@ export const universalInventoryService = {
         quantityDelta: data.quantityDelta,
         reasonCode: data.reasonCode,
         notes: data.notes,
-        performedByUserId: data.performedByUserId ?? actor.id,
+        performedByUserId: actor.id,
+        responsibleUserId: data.responsibleUserId,
         proofKey: data.proofKey,
         proofType: data.proofType,
         recordedAsSupervisorDirect: data.recordedAsSupervisorDirect,
@@ -1457,7 +1509,7 @@ export const universalInventoryService = {
         baseQuantity,
         reasonCode: data.reasonCode,
         notes: data.notes,
-        performedByUserId: data.performedByUserId ?? actor.id,
+        performedByUserId: actor.id,
         responsibleUserId: data.responsibleUserId,
         enteredQuantity: data.quantity,
         enteredUnitId: data.enteredUnitId ?? item.baseUnitId,
@@ -1596,7 +1648,7 @@ export const universalInventoryService = {
           referenceType: 'transfer',
           referenceId: transferId,
           notes: data.notes,
-          performedByUserId: data.performedByUserId ?? actor.id,
+          performedByUserId: actor.id,
           unitCost: transferUnitCost ?? undefined,
           totalCost: transferTotalCost ?? undefined,
         },
@@ -1614,7 +1666,7 @@ export const universalInventoryService = {
           referenceType: 'transfer',
           referenceId: transferId,
           notes: data.notes,
-          performedByUserId: data.performedByUserId ?? actor.id,
+          performedByUserId: actor.id,
           unitCost: transferUnitCost ?? undefined,
           totalCost: transferTotalCost ?? undefined,
         },
@@ -1706,7 +1758,7 @@ export const universalInventoryService = {
           baseUnitId: item.baseUnitId,
           countedQuantity: count.countedQuantity,
           notes: data.notes,
-          performedByUserId: data.performedByUserId ?? actor.id,
+          performedByUserId: actor.id,
         }),
       );
 
@@ -1837,7 +1889,8 @@ export const universalInventoryService = {
 
     const [correctorUser] = await repo.findUsersByIds([actor.id]);
     const response = toCostCorrectionResponse(correction, {
-      correctedByName: correctorUser ? `${correctorUser.firstName} ${correctorUser.lastName}` : null,
+      correctedByName: correctorUser ? personDisplayName(correctorUser) : null,
+      correctedByRole: correctorUser?.role,
       proofUrl: null,
     });
 
@@ -1863,12 +1916,14 @@ export const universalInventoryService = {
 
     const userIds = Array.from(new Set(corrections.map((c) => c.correctedByUserId)));
     const users = await repo.findUsersByIds(userIds);
+    const roleById = new Map(users.map((user) => [user.id, user.role]));
     const nameById = new Map(users.map((u) => [u.id, `${u.firstName} ${u.lastName}`]));
 
     const enriched = await Promise.all(
       corrections.map(async (c) =>
         toCostCorrectionResponse(c, {
           correctedByName: nameById.get(c.correctedByUserId) ?? null,
+          correctedByRole: roleById.get(c.correctedByUserId),
           proofUrl: c.proofKey ? await getSignedInventoryProofUrl(c.proofKey).catch(() => null) : null,
         }),
       ),
@@ -1894,7 +1949,8 @@ export const universalInventoryService = {
     const proofUrl = await getSignedInventoryProofUrl(path);
     const users = await repo.findUsersByIds([updated.correctedByUserId]);
     const response = toCostCorrectionResponse(updated, {
-      correctedByName: users[0] ? `${users[0].firstName} ${users[0].lastName}` : null,
+      correctedByName: users[0] ? personDisplayName(users[0]) : null,
+      correctedByRole: users[0]?.role,
       proofUrl,
     });
 

@@ -48,6 +48,8 @@ function toWireFilters(filters: ReportFilters) {
     page: filters.page,
     limit: filters.limit,
     ...(filters.discountKey && { discount_key: filters.discountKey }),
+    ...(filters.actorId && { actor_id: filters.actorId }),
+    ...(filters.movementType && { movement_type: filters.movementType }),
   };
 }
 
@@ -226,7 +228,7 @@ function boundedExportPlan(reportType: ReportType, filters: ReportFilters, reque
       };
     case 'INVENTORY_MOVEMENT':
       return {
-        fetchRows: (limit) => reportsRepository.getInventoryMovement({ ...resolved, page: 1, limit }) as Promise<ExportRow[]>,
+        fetchRows: (limit) => getReportRows('INVENTORY_MOVEMENT', { ...resolved, page: 1, limit }),
         columns: REPORT_COLUMNS[reportType],
         coverage: (rows, hasMore) => exportCoverage(rows.length, hasMore, { noun: 'stock movements', screen: 'Inventory Movement', ...timestampSpan(rows, 'created_at') }),
       };

@@ -48,6 +48,7 @@ vi.mock('./universal-inventory.repository.js', () => ({
     findSiblingProofKeysByReferenceIds: vi.fn(),
     findUsersByIds: vi.fn(),
     findTransactionReceiptNumbersByIds: vi.fn(),
+    findTransferLegs: vi.fn(),
     setStockUnitCost: vi.fn(),
     createCostCorrection: vi.fn(),
     findCostCorrectionById: vi.fn(),
@@ -95,6 +96,15 @@ vi.mock('../../middleware/audit-log.js', () => ({
   recordAuditLog: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('../../lib/person-display.js', () => ({
+  personDisplayName: (person: { firstName: string; lastName: string }) => `${person.firstName} ${person.lastName}`.trim(),
+  readPersonDisplay: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock('../audit-outbox/audit-outbox.repository.js', () => ({
+  auditOutboxRepository: { enqueue: vi.fn().mockResolvedValue(null) },
+}));
+
 vi.mock('../../lib/prisma.js', () => ({
   prisma: {
     $transaction: vi.fn((callback: (tx: unknown) => unknown) => callback({})),
@@ -138,6 +148,7 @@ const { universalInventoryRepository: repo } = await import('./universal-invento
 const { inventoryApprovalRepository } = await import('../inventory-approval/inventory-approval.repository.js');
 const { branchesRepository } = await import('../branches/branches.repository.js');
 const { getTransferDestinationBranchIds } = await import('../../lib/branch-access.js');
+const { auditOutboxRepository } = await import('../audit-outbox/audit-outbox.repository.js');
 const { recordAuditLog } = await import('../../middleware/audit-log.js');
 const { universalInventoryService } = await import('./universal-inventory.service.js');
 const { convertQuantity } = await import('../product-components/unit-conversion.util.js');
@@ -240,6 +251,7 @@ beforeEach(() => {
   vi.mocked(repo.findUsersByIds).mockResolvedValue([]);
   vi.mocked(repo.findSiblingProofKeysByReferenceIds).mockResolvedValue(new Map());
   vi.mocked(repo.findTransactionReceiptNumbersByIds).mockResolvedValue([]);
+  vi.mocked(repo.findTransferLegs).mockResolvedValue([]);
   vi.mocked(inventoryApprovalRepository.findByAppliedMovementIds).mockResolvedValue([]);
   // Mirrors a real Prisma round-trip: Decimal-typed columns always come back
   // as Decimal instances on read, even when the write was given a plain
@@ -1635,7 +1647,15 @@ describe('universalInventoryService.updateItemConversion — TASK 115 / TASK 121
     const result = await universalInventoryService.updateItemConversion('item-1', 'item-conv-1', { factor: 9 }, ACTOR, null);
 
     expect(result.factor).toBe(9);
-    expect(repo.updateItemConversion).toHaveBeenCalledWith('item-conv-1', { factor: 9 });
+    expect(repo.updateItemConversion).toHaveBeenCalledWith('item-conv-1', { factor: 9 }, expect.any(Object));
+    expect(auditOutboxRepository.enqueue).toHaveBeenCalledWith(expect.any(Object), [
+      expect.objectContaining({
+        actorId: ACTOR.id,
+        actorRole: ACTOR.role,
+        beforeState: { factor: buildItemConversion().factor.toNumber() },
+        afterState: { factor: 9, editor_name: null },
+      }),
+    ]);
   });
 
   it('rejects a non-positive factor', async () => {

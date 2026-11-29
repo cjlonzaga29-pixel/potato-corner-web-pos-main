@@ -38,7 +38,7 @@ const { staffPinRepository } = await import('../staff-pin/staff-pin.repository.j
 const universalInventoryServiceModule = await import('./universal-inventory.service.js');
 const { generateBranchToken, generateSupervisorToken } = await import('../../test-utils/auth-tokens.js');
 const { ROLES } = await import('@potato-corner/shared');
-import type { JwtPayload } from '@potato-corner/shared';
+import type { InventoryStockMovementListResponse, InventoryStockMovementResponse, JwtPayload } from '@potato-corner/shared';
 
 function branchActor(userId: string, branchId: string): JwtPayload {
   const now = Math.floor(Date.now() / 1000);
@@ -231,6 +231,101 @@ describe.skipIf(!isLocalDatabase)('universal-inventory write endpoints — HTTP 
       return { status: res.status, json };
     }
 
+    it('attributes Stock In, Adjust and Waste to each authenticated supervisor on the same branch', async () => {
+      const second = await prisma.user.create({
+        data: {
+          role: 'supervisor', firstName: 'Second', lastName: 'Supervisor', employmentType: 'regular',
+          email: `attribution-${randomUUID()}@test.local`,
+        },
+      });
+      try {
+        await prisma.userBranchAssignment.create({ data: { userId: second.id, branchId } });
+        const secondToken = generateSupervisorToken([branchId], { userId: second.id });
+        const endpoint = `${baseUrl}/api/branches/${branchId}/inventory-stock`;
+        for (const [id, token, forgedId, name] of [
+          [supervisorUserId, supervisorToken, second.id, 'Supervisor Direct'],
+          [second.id, secondToken, supervisorUserId, 'Second Supervisor'],
+        ] as const) {
+          for (const [action, input] of [
+            ['receive', { quantity: 2, total_cost: 10 }],
+            ['adjust', { quantity_delta: 1, reason_code: 'count_correction' }],
+            ['waste', { quantity: 1, reason_code: 'other' }],
+          ] as const) {
+            const evidence = await staffPinRepository.createEvidence({
+              branchId, uploadedByUserId: id,
+              storageKey: `evidence/${branchId}/${randomUUID()}.png`,
+              proofType: 'gallery_upload', expiresAt: new Date(Date.now() + 60_000),
+            });
+            const res = await fetch(`${endpoint}/${itemId}/${action}`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+              body: JSON.stringify({
+                ...input, evidence_key: evidence.id, performed_by_user_id: forgedId, performedByUserId: forgedId,
+                performed_by_name: 'Forged Actor', performed_by_role: 'super_admin',
+              }),
+            });
+            const body = await res.json() as { data: InventoryStockMovementResponse | null; error: { code?: string } | null };
+            expect(res.status, body.error?.code).toBe(201);
+            expect(body.data).toMatchObject({
+              performed_by_user_id: id, performed_by_name: name, performed_by_role: 'supervisor',
+            });
+          }
+        }
+
+        await prisma.person.update({ where: { id: second.id }, data: { firstName: 'Renamed' } });
+        await prisma.userBranchAssignment.deleteMany({ where: { userId: second.id } });
+        await prisma.user.delete({ where: { id: second.id } });
+        const headers = { Authorization: `Bearer ${supervisorToken}` };
+        const getPage = async (page: number) => {
+          const response = await fetch(`${endpoint}/movements?actor_id=${second.id}&limit=2&page=${page}`, { headers });
+          expect(response.status).toBe(200);
+          return ((await response.json()) as { data: InventoryStockMovementListResponse }).data;
+        };
+        const first = await getPage(1);
+        const last = await getPage(2);
+        const movements = [...first.movements, ...last.movements];
+        expect(first.total).toBe(3);
+        expect(first.movements).toHaveLength(2);
+        expect(last.movements).toHaveLength(1);
+        expect(new Set(movements.map((movement) => movement.id)).size).toBe(3);
+        for (const movement of movements) {
+          expect(movement).toMatchObject({
+            performed_by_user_id: second.id, performed_by_name: 'Second Supervisor', performed_by_role: 'supervisor',
+          });
+        }
+        const report = await fetch(
+          `${baseUrl}/api/reports/inventory-movement?branch_id=${branchId}&actor_id=${second.id}&movement_type=WASTE&limit=1`,
+          { headers },
+        );
+        expect(report.status).toBe(200);
+        expect(((await report.json()) as { data: unknown }).data).toMatchObject({
+          total: 1,
+          data: [expect.objectContaining({ recorded_by_name: 'Second Supervisor', recorded_by_role: 'supervisor' })],
+        });
+        const exportResponse = await fetch(`${baseUrl}/api/reports/export`, {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            report_type: 'INVENTORY_MOVEMENT',
+            format: 'csv',
+            filters: { branch_id: branchId, actor_id: second.id, movement_type: 'WASTE', page: 1, limit: 1 },
+          }),
+        });
+        expect(exportResponse.status).toBe(200);
+        const csv = await exportResponse.text();
+        expect(csv).toContain('Second Supervisor (Supervisor)');
+        expect(csv).not.toContain('Supervisor Direct');
+        expect(csv.trim().split('\n')).toHaveLength(2);
+        const actors = await fetch(`${endpoint}/movement-actors`, { headers });
+        expect(((await actors.json()) as { data: unknown }).data).toEqual(expect.arrayContaining([expect.objectContaining({ id: second.id })]));
+        const unauthorized = await fetch(`${baseUrl}/api/branches/${randomUUID()}/inventory-stock/movement-actors`, { headers });
+        expect(unauthorized.status).toBe(403);
+      } finally {
+        await prisma.userBranchAssignment.deleteMany({ where: { userId: second.id } });
+        await prisma.user.deleteMany({ where: { id: second.id } });
+      }
+    });
+
     it('concurrent identical direct-write adjustments under the same Idempotency-Key change InventoryStock exactly once and create exactly one movement', async () => {
       const quantityDelta = 9;
       const { verificationToken, evidenceKey } = await provisionAdjustmentCredentials(quantityDelta, 'count_correction', supervisorUserId);
@@ -256,6 +351,9 @@ describe.skipIf(!isLocalDatabase)('universal-inventory write endpoints — HTTP 
       expect(stockAfter.quantityOnHand.toNumber()).toBe(stockBefore.quantityOnHand.toNumber() + quantityDelta);
       const movementCountAfter = await prisma.inventoryStockMovement.count({ where: { branchId, inventoryItemId: itemId } });
       expect(movementCountAfter).toBe(movementCountBefore + 1);
+      expect(await prisma.auditLog.count({
+        where: { branchId, actorId: supervisorUserId, entityId: resultId, action: 'INVENTORY_STOCK_ADJUSTED' },
+      })).toBe(1);
 
       // Evidence/verification are each single-use — exactly one of the concurrent callers actually consumed them.
       const evidenceRow = await staffPinRepository.findEvidenceById(evidenceKey);

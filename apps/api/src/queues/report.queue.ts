@@ -79,7 +79,7 @@ export async function processGenerateExport(jobId: string, data: GenerateExportJ
   let buffer: Buffer;
   if (reportType === 'INVENTORY_SUMMARY') {
     const split = await reportsRepository.getInventorySummarySplit(filters);
-    buffer = format === 'csv' ? generateInventorySummaryCsv(split) : await generateInventorySummaryPdf(filters, split, branch?.name ?? null);
+    buffer = format === 'csv' ? generateInventorySummaryCsv(split) : await generateInventorySummaryPdf(split, branch?.name ?? null);
   } else {
     const rows = await getReportRows(reportType, filters);
     const columns = REPORT_COLUMNS[reportType];

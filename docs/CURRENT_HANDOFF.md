@@ -1,5 +1,9 @@
 # Current Handoff
 
+## Daily Sales Report inventory wording
+
+See the [DSR inventory wording runbook](runbooks/dsr-inventory-wording.md) for the label-to-data mapping and owner decisions that remain open. The work is on the local `feature/dsr-inventory-wording` branch based on fetched `origin/main` at `9c324e5976ccd7cc18015cd4a56127b81a0ea3be`.
+
 ## Supervisor payroll workflow
 
 The local branch is `feature/supervisor-payroll-workflow`, started from `0a50d0d7cf3e84d502269746bdf245229aaf905a`. Supervisor Payroll now uses a cutoff employee roster and calendar, effective branch policies, audited corrections and approvals, and per-employee payslips. Supervisor and Admin reports read the same finalized lines. Legacy cutoff payroll and its historical amounts remain available.

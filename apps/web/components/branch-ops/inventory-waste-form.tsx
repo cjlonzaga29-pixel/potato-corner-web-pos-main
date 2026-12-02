@@ -98,7 +98,7 @@ function WasteFormContent({ basePath }: { basePath: string }) {
     <div className="mx-auto max-w-lg space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Record Waste</h1>
-        <p className="text-sm text-muted-foreground">Remove spoiled, damaged, or otherwise unusable stock from the ledger.</p>
+        <p className="text-sm text-muted-foreground">Record spoiled, damaged, or otherwise unusable stock as Waste.</p>
         <p className="text-sm text-muted-foreground">Recorded under your account — applies immediately.</p>
       </div>
 

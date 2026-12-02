@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { ColumnDef, PaginationState } from '@tanstack/react-table';
 import { Loader2, PackageSearch } from 'lucide-react';
-import type { InventoryStockMovementResponse } from '@potato-corner/shared';
+import { movementDisplayLabel, type InventoryStockMovementResponse } from '@potato-corner/shared';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,25 +21,11 @@ type ChangesFilter = 'all' | InventoryStockMovementCategory;
 
 const FILTER_LABELS: Record<ChangesFilter, string> = {
   all: 'All',
-  stock_in: 'Stock In',
+  stock_in: 'Deliveries',
   adjustments: 'Adjustments',
   waste: 'Waste',
   transfers: 'Transfers',
-  order_deductions: 'Orders',
-};
-
-const EXTRA_SUPPLY_REFERENCE_TYPE = 'extra_supply_issue';
-
-const MOVEMENT_TYPE_LABELS: Record<InventoryStockMovementResponse['movement_type'], string> = {
-  RECEIVING: 'Stock In',
-  ADJUSTMENT_IN: 'Adjustment (In)',
-  ADJUSTMENT_OUT: 'Adjustment (Out)',
-  WASTE: 'Waste',
-  TRANSFER_IN: 'Transfer (In)',
-  TRANSFER_OUT: 'Transfer (Out)',
-  PHYSICAL_COUNT: 'Physical Count',
-  SALE: 'Sale',
-  SALE_REVERSAL: 'Reversal',
+  order_deductions: 'Sales / Reversals',
 };
 
 /**
@@ -83,12 +69,12 @@ export function StockChangesView({ basePath }: { basePath?: string } = {}) {
       id: 'movement_type',
       header: 'Action',
       cell: ({ row }) => (
-        <Badge variant={row.original.quantity_change < 0 ? 'outline' : 'secondary'}>{row.original.reference_type === EXTRA_SUPPLY_REFERENCE_TYPE ? 'Extra Supply Issue' : MOVEMENT_TYPE_LABELS[row.original.movement_type]}</Badge>
+        <Badge variant={row.original.quantity_change < 0 ? 'outline' : 'secondary'}>{movementDisplayLabel(row.original)}</Badge>
       ),
     },
     {
       id: 'quantity_change',
-      header: 'Quantity',
+      header: 'Quantity Change',
       cell: ({ row }) => (
         <span className={`tabular-nums ${row.original.quantity_change < 0 ? 'text-destructive' : 'text-success'}`}>
           {row.original.quantity_change > 0 ? '+' : ''}
@@ -99,7 +85,7 @@ export function StockChangesView({ basePath }: { basePath?: string } = {}) {
     },
     {
       id: 'balance',
-      header: 'Before / After',
+      header: 'Balance Before / After',
       cell: ({ row }) => (
         <span className="tabular-nums text-sm text-muted-foreground">
           {row.original.quantity_before} → {row.original.quantity_after}
@@ -249,7 +235,7 @@ export function StockChangesView({ basePath }: { basePath?: string } = {}) {
         pagination={pagination}
         onPaginationChange={setPagination}
         rowCount={data?.total ?? 0}
-        emptyState={<EmptyState icon={PackageSearch} title="No stock changes yet" description="Stock in, adjustments, waste, transfers, and sale deductions will appear here as they're recorded." />}
+        emptyState={<EmptyState icon={PackageSearch} title="No stock changes yet" description="Deliveries, adjustments, waste, transfers, sales usage, and Extra Supplies usage appear here as they are recorded." />}
       />
 
       <InventoryMovementDetail movement={selectedMovement} onClose={() => setSelectedMovement(null)} requestBasePath={basePath} />

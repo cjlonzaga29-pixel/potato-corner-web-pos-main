@@ -656,6 +656,9 @@ describe('SupervisorReportsPage', () => {
           movement({ id: 'm1', movement_type: 'RECEIVING' }),
           movement({ id: 'm2', movement_type: 'WASTE' }),
           movement({ id: 'm3', movement_type: 'ADJUSTMENT_IN' }),
+          movement({ id: 'm4', movement_type: 'ADJUSTMENT_OUT', reference_type: 'extra_supply_issue' }),
+          movement({ id: 'm5', movement_type: 'TRANSFER_OUT' }),
+          movement({ id: 'm6', movement_type: 'SALE' }),
         ],
         total: 3,
         page: 1,
@@ -671,11 +674,10 @@ describe('SupervisorReportsPage', () => {
 
     expect(screen.getByText('Total Movements')).toBeInTheDocument();
     expect(screen.getByText('345')).toBeInTheDocument();
-    // Movement-type badges render the humanized label (lib/inventory-movement-labels.ts),
-    // not the raw enum value — "Deliveries / Received"/"Waste" also appear as KPI card
-    // titles, so more than one match is expected here.
-    expect(screen.getAllByText('Deliveries / Received').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Waste').length).toBeGreaterThan(0);
+    expect(screen.getByText('Delivery Movements')).toBeInTheDocument();
+    for (const label of ['Delivery', 'Waste', 'Adjustment (In)', 'Extra Supplies Usage', 'Transfer Out', 'Sales Usage']) {
+      expect(within(screen.getByRole('table')).getByText(label)).toBeInTheDocument();
+    }
     expect(screen.getByText('Adjustments')).toBeInTheDocument();
   });
 

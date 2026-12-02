@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { ColumnDef, PaginationState } from '@tanstack/react-table';
 import { History } from 'lucide-react';
-import { INVENTORY_STOCK_MOVEMENT_TYPE, type InventoryStockMovementResponse, type InventoryStockMovementType } from '@potato-corner/shared';
+import { EXTRA_SUPPLY_MOVEMENT_REFERENCE, INVENTORY_STOCK_MOVEMENT_TYPE, MOVEMENT_TYPE_LABELS, movementDisplayLabel, type InventoryStockMovementResponse, type InventoryStockMovementType } from '@potato-corner/shared';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,7 +18,6 @@ import { useBranchStore } from '@/stores/branch.store';
 import { useBranchInventoryStock, useInventoryStockMovements } from '@/hooks/queries/use-universal-inventory';
 import { usePathname } from 'next/navigation';
 import { extraSupplyIssueHref } from '@/lib/extra-supply-labels';
-import { EXTRA_SUPPLY_REFERENCE_TYPE, MOVEMENT_TYPE_LABELS, movementDisplayLabel } from '@/lib/inventory-movement-labels';
 
 interface InventoryMovementsViewProps {
   /** Overrides useBranchStore's activeBranchId — used by the Admin cross-branch screen, which has no single "active branch" of its own. Omitted (the default) everywhere else, preserving the existing branch-store-driven behavior exactly. */
@@ -74,7 +73,7 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
     { id: 'item', header: 'Item', cell: ({ row }) => row.original.inventory_item_name },
     {
       id: 'movement_type',
-      header: 'Type',
+      header: 'Movement',
       cell: ({ row }) => (
         <div className="flex items-center gap-1.5">
           <Badge variant="secondary">{movementDisplayLabel(row.original)}</Badge>
@@ -88,7 +87,7 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
     },
     {
       id: 'quantity_change',
-      header: 'Change',
+      header: 'Quantity Change',
       cell: ({ row }) => (
         <span className={`tabular-nums ${row.original.quantity_change < 0 ? 'text-destructive' : 'text-success'}`}>
           {row.original.quantity_change > 0 ? '+' : ''}
@@ -109,7 +108,7 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
     },
     {
       id: 'purchase_quantity',
-      header: 'Purchase Qty/Unit',
+      header: 'Entered Quantity / Unit',
       cell: ({ row }) =>
         row.original.entered_quantity === null ? (
           '—'
@@ -140,7 +139,7 @@ export function InventoryMovementsView({ branchId }: InventoryMovementsViewProps
       header: 'Reference',
       cell: ({ row }) => {
         const movement = row.original;
-        if (movement.reference_type === EXTRA_SUPPLY_REFERENCE_TYPE && movement.reference_id) {
+        if (movement.reference_type === EXTRA_SUPPLY_MOVEMENT_REFERENCE && movement.reference_id) {
           return (
             <a href={extraSupplyIssueHref(pathname, movement.reference_id)} className="font-medium text-primary underline-offset-2 hover:underline" data-testid="movement-extra-supply-link">
               View issue

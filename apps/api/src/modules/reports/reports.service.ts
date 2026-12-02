@@ -544,7 +544,7 @@ export const reportsService = {
         contentType = 'text/csv';
       } else {
         const branch = branchId ? await prisma.branch.findUnique({ where: { id: branchId }, select: { name: true } }) : null;
-        buffer = await generateInventorySummaryPdf(resolvedFilters, split, branch?.name ?? null);
+        buffer = await generateInventorySummaryPdf(split, branch?.name ?? null);
         contentType = 'application/pdf';
       }
 

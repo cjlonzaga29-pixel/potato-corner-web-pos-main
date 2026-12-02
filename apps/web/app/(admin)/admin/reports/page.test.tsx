@@ -215,7 +215,7 @@ describe('AdminReportsPage', () => {
     }
   });
 
-  it('renders exactly two tables — Ingredient Stock Used (KG) and Packaging Stock Used (PC) — with items in their respective table only (TASK 157)', () => {
+  it('renders exactly two tables — Ingredient Inventory (KG) and Packaging Inventory (PC) — with items in their respective table only (TASK 157)', () => {
     vi.mocked(reportsHooks.useInventorySummaryReport).mockReturnValue({
       data: {
         generated_at: '2026-08-01T00:00:00.000Z',
@@ -306,8 +306,8 @@ describe('AdminReportsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Main Branch' }));
 
     // Both section titles present, KG before PC.
-    expect(screen.getByText('Ingredient Stock Used (KG)')).toBeInTheDocument();
-    expect(screen.getByText('Packaging Stock Used (PC)')).toBeInTheDocument();
+    expect(screen.getByText('Ingredient Inventory (KG)')).toBeInTheDocument();
+    expect(screen.getByText('Packaging Inventory (PC)')).toBeInTheDocument();
 
     // Weight items appear once, in the KG table.
     expect(screen.getByText('Raw Fries')).toBeInTheDocument();

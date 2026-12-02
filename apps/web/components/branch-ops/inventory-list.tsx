@@ -91,7 +91,7 @@ export function InventoryList({ basePath }: { basePath: string }) {
     },
     {
       id: 'consumed_today',
-      header: 'Stock Used Today (Sales)',
+      header: 'Sales Usage Today',
       cell: ({ row }) => (
         <span className="tabular-nums text-muted-foreground">
           {row.original.consumed_today} {row.original.base_unit_code}
@@ -182,7 +182,7 @@ export function InventoryList({ basePath }: { basePath: string }) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold">Inventory</h1>
-          <p className="text-sm text-muted-foreground">Current stock levels, derived from every recorded movement.</p>
+          <p className="text-sm text-muted-foreground">Current Stock is the live balance. Sales Usage Today counts recorded sale deductions.</p>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:flex sm:shrink-0">
           <Button variant="outline" onClick={() => router.push(transferPrepareHref(basePath, { fromBranchId: activeBranchId }))} className="w-full sm:w-auto">

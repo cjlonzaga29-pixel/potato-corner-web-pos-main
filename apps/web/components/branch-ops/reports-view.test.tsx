@@ -279,7 +279,7 @@ describe('ReportsView — Inventory Movement tab (aligned InventoryStockMovement
     const row = screen.getByText('Large Cup').closest('tr');
     expect(row).not.toBeNull();
     const rowUtils = within(row as HTMLElement);
-    expect(rowUtils.getByText('Deliveries / Received')).toBeInTheDocument();
+    expect(rowUtils.getByText('Delivery')).toBeInTheDocument();
     expect(rowUtils.getByText('0')).toBeInTheDocument();
     expect(rowUtils.getByText('+500')).toBeInTheDocument();
     expect(rowUtils.getByText('500')).toBeInTheDocument();
@@ -304,7 +304,7 @@ describe('ReportsView — Inventory Movement tab (aligned InventoryStockMovement
     const row = screen.getByText('Large Cup').closest('tr');
     expect(row).not.toBeNull();
     const rowUtils = within(row as HTMLElement);
-    expect(rowUtils.getByText('Sale')).toBeInTheDocument();
+    expect(rowUtils.getByText('Sales Usage')).toBeInTheDocument();
     expect(rowUtils.getByText('-1')).toBeInTheDocument();
     expect(rowUtils.getByText('499')).toBeInTheDocument();
   });

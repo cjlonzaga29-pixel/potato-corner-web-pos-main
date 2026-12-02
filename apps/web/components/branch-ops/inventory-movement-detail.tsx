@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
-import type { InventoryStockMovementResponse } from '@potato-corner/shared';
+import { movementDisplayLabel, type InventoryStockMovementResponse } from '@potato-corner/shared';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { inventoryActorLabel } from '@/components/branch-ops/inventory-actor-filter';
-import { movementDisplayLabel } from '@/lib/inventory-movement-labels';
 import { formatDateTime } from '@/lib/utils';
 
 export function InventoryMovementDetail({ movement, onClose, requestBasePath }: {
@@ -16,7 +15,7 @@ export function InventoryMovementDetail({ movement, onClose, requestBasePath }: 
     ['Item', movement.inventory_item_name],
     ['Date and time', formatDateTime(movement.created_at)],
     ['Quantity change', `${movement.quantity_change} ${unit}`],
-    ['Before / After', `${movement.quantity_before} → ${movement.quantity_after} ${unit}`],
+    ['Balance Before / After', `${movement.quantity_before} → ${movement.quantity_after} ${unit}`],
     ['Entered quantity', movement.entered_quantity == null ? null : `${movement.entered_quantity} ${movement.entered_unit_code ?? ''}`],
     ['Performed by', inventoryActorLabel(movement.performed_by_name, movement.performed_by_role)],
     ['Processed by', movement.processed_by === 'inventory_deduction_worker' ? 'Inventory deduction worker' : null],

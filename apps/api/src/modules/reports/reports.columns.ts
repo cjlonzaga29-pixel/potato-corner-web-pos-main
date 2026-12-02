@@ -1,4 +1,4 @@
-import { ROLE_LABELS } from '@potato-corner/shared';
+import { movementDisplayLabel, ROLE_LABELS } from '@potato-corner/shared';
 // apps/api/src/modules/reports/reports.columns.ts
 import { reportsRepository } from './reports.repository.js';
 import type { ReportColumn, ReportFilters, DailySalesTransactionRow } from './reports.types.js';
@@ -122,12 +122,12 @@ export const REPORT_COLUMNS: Record<ReportType, ReportColumn<Record<string, unkn
   INVENTORY_MOVEMENT: [
     { key: 'movement_id', header: 'Movement ID', isAudit: true },
     { key: 'branch_name', header: 'Branch' },
-    { key: 'ingredient_name', header: 'Ingredient' },
+    { key: 'ingredient_name', header: 'Particulars' },
     { key: 'unit', header: 'Unit' },
-    { key: 'movement_type', header: 'Type' },
-    { key: 'quantity_change', header: 'Change' },
-    { key: 'quantity_before', header: 'Before' },
-    { key: 'quantity_after', header: 'After' },
+    { key: 'movement_label', header: 'Movement' },
+    { key: 'quantity_before', header: 'Balance Before' },
+    { key: 'quantity_change', header: 'Quantity Change' },
+    { key: 'quantity_after', header: 'Balance After' },
     { key: 'unit_cost', header: 'Unit Cost' },
     { key: 'total_cost', header: 'Total Cost' },
     { key: 'recorded_by_name', header: 'Performed By' },
@@ -140,25 +140,23 @@ export const REPORT_COLUMNS: Record<ReportType, ReportColumn<Record<string, unkn
     // or via the Admin Reports "View Proof" action, never from exported data.
     { key: 'proof_available', header: 'Proof Available' },
     { key: 'created_at', header: 'Date' },
-    // isAudit: CSV-only (see generateCsv/generatePdf's shared visibleColumns
-    // filter) — these three exist on the Inventory Movement screen's table
-    // but not the PDF layout, so they're appended as audit columns rather
-    // than visible ones to keep the PDF's rendered columns unchanged.
+    // Retain the stored enum and reference data for CSV consumers.
+    { key: 'movement_type', header: 'Movement Code', isAudit: true },
     { key: 'reference_type', header: 'Reference Type', isAudit: true },
     { key: 'reference_id', header: 'Reference ID', isAudit: true },
     { key: 'notes', header: 'Notes', isAudit: true },
   ],
   INVENTORY_CONSUMPTION_SUMMARY: [
     { key: 'ingredient_id', header: 'Ingredient ID', isAudit: true },
-    { key: 'ingredient_name', header: 'Ingredient' },
+    { key: 'ingredient_name', header: 'Particulars' },
     { key: 'branch_id', header: 'Branch ID', isAudit: true },
-    { key: 'branch_name', header: 'Branch' },
     { key: 'unit', header: 'Unit' },
-    { key: 'quantity_consumed', header: 'Stock Used' },
+    { key: 'quantity_consumed', header: 'Sales Usage' },
     { key: 'unit_cost', header: 'Unit Cost' },
-    { key: 'consumption_value', header: 'Stock Used Value' },
+    { key: 'consumption_value', header: 'Sales Usage Cost' },
     { key: 'has_unknown_cost', header: 'Has Unknown-Cost Movements', isAudit: true },
     { key: 'movement_count', header: 'Sales Movements' },
+    { key: 'branch_name', header: 'Branch' },
   ],
   // Not used for CSV/PDF export — INVENTORY_SUMMARY is special-cased in
   // reports.service.ts's requestExport and report.queue.ts's
@@ -281,6 +279,7 @@ export async function getReportRows(reportType: ReportType, filters: ReportFilte
     case 'INVENTORY_MOVEMENT':
       return (await reportsRepository.getInventoryMovement(filters)).map((row) => ({
         ...row,
+        movement_label: movementDisplayLabel(row),
         recorded_by_name: formatInventoryActor(row.recorded_by_name, row.recorded_by_role) ?? 'Not recorded',
         approved_by_name: formatInventoryActor(row.approved_by_name, row.approved_by_role),
       }));

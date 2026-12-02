@@ -1,5 +1,4 @@
-import { INVENTORY_STOCK_MOVEMENT_TYPE, ROLE_LABELS } from '@potato-corner/shared';
-import { MOVEMENT_TYPE_LABELS } from '@/lib/inventory-movement-labels';
+import { INVENTORY_STOCK_MOVEMENT_TYPE, MOVEMENT_TYPE_LABELS, ROLE_LABELS } from '@potato-corner/shared';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useInventoryMovementActors } from '@/hooks/queries/use-universal-inventory';
 

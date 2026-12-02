@@ -1,5 +1,14 @@
 # Current Handoff
 
+## Supervisor payroll workflow
+
+The local branch is `feature/supervisor-payroll-workflow`, started from `0a50d0d7cf3e84d502269746bdf245229aaf905a`. Supervisor Payroll now uses a cutoff employee roster and calendar, effective branch policies, audited corrections and approvals, and per-employee payslips. Supervisor and Admin reports read the same finalized lines. Legacy cutoff payroll and its historical amounts remain available.
+
+The tested implementation is `072dc0846de049c02b48a77f6ec113bf70c35006`. The populated PostgreSQL migration rehearsal and production Chromium workflow passed. The runbook records the full-suite failures and their passing isolated reruns, together with both inspected PDFs.
+
+See [the supervisor payroll runbook](runbooks/supervisor-employee-payroll.md) for configuration decisions, the populated migration rehearsal, rollout order, rollback limits, and verification evidence.
+
+
 This describes one branch and session, not every worktree. Check it against Git before relying on it. For where things
 live, see [`PROJECT_MAP.md`](PROJECT_MAP.md).
 
@@ -9,7 +18,7 @@ on different branches, keep one `docs/handoffs/<branch>.md` per branch and link 
 ## Observed state
 
 - **Observed:** 2026-11-23
-- **Current branch:** `feat/product-permanent-delete` (see Latest below). **Previous branch noted here:** `feat/pos-perf-p69-pos-product-type-filter`, created from `origin/main` `a5ffefbb` (the PR #49 merge, the last **reported** deployment, not verified here).
+- **Branch at the previous handoff:** `feat/product-permanent-delete` (see Latest below). **Previous branch noted here:** `feat/pos-perf-p69-pos-product-type-filter`, created from `origin/main` `a5ffefbb` (the PR #49 merge, the last **reported** deployment, not verified here).
   - P69 code `3e21fc8f` (tested), docs `c2db620c`.
   - P69R code `c147ec4f` (tested), docs commit after it.
   - **Pushed (feature branch only) with one PR to `main`. Not merged or deployed. Production not accessed.**

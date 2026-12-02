@@ -64,6 +64,7 @@ async function chooseBranch(page, to) {
 }
 
 async function screen(page, name) {
+  await expect(page.locator('[data-sonner-toast][data-visible=true]')).toHaveCount(0);
   await page.screenshot({ path: path.join(OUT, name + '.png'), animations: 'disabled' });
 }
 
@@ -162,7 +163,8 @@ try {
   }
 
   await page.setViewportSize({ width: 1366, height: 850 });
-  await calendar.getByRole('button', { name: firstDay }).click();
+  await calendar.getByRole('button', { name: firstDay }).focus();
+  await page.keyboard.press('Enter');
   const dayDialog = page.getByRole('dialog', { name: firstDay });
   await dayDialog.getByRole('button', { name: 'Correct Attendance' }).click();
   const correction = page.getByRole('dialog', { name: 'Correct attendance' });
@@ -204,6 +206,7 @@ try {
   await rest.getByRole('button', { name: 'Save decision' }).click();
   await expect(rest).toBeHidden();
   await dayDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await expect(calendar.getByRole('button', { name: firstDay })).toBeFocused();
   await calendar.getByRole('button', { name: 'Finalize & Create Payslip' }).click();
   const confirm = page.getByRole('dialog', { name: 'Finalize payroll' });
   await confirm.getByRole('checkbox').check();

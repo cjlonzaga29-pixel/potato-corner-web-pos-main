@@ -47,16 +47,8 @@ interface ZonedParts {
 
 function zonedParts(instant: Date, timeZone: string): ZonedParts {
   const parts = formatterFor(timeZone).formatToParts(instant);
-  const get = (type: Intl.DateTimeFormatPartTypes): number =>
-    Number(parts.find((p) => p.type === type)?.value ?? '0');
-  return {
-    year: get('year'),
-    month: get('month'),
-    day: get('day'),
-    hour: get('hour'),
-    minute: get('minute'),
-    second: get('second'),
-  };
+  const get = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find((p) => p.type === type)?.value ?? '0');
+  return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), second: get('second') };
 }
 
 /** Offset of `timeZone` from UTC at `instant`, in ms (e.g. +8h for Asia/Manila). */
@@ -79,11 +71,7 @@ export function businessDateKey(instant: Date, timeZone: string): string {
 
 /** UTC instant of local midnight starting business date `dateKey` in `timeZone`. */
 export function startOfBusinessDate(dateKey: string, timeZone: string): Date {
-  const [y, m, d] = [
-    Number(dateKey.slice(0, 4)),
-    Number(dateKey.slice(5, 7)),
-    Number(dateKey.slice(8, 10)),
-  ];
+  const [y, m, d] = [Number(dateKey.slice(0, 4)), Number(dateKey.slice(5, 7)), Number(dateKey.slice(8, 10))];
   const utcMidnight = Date.UTC(y, m - 1, d);
   let guess = utcMidnight - offsetMs(new Date(utcMidnight), timeZone);
   // Second pass settles zones whose offset differs between the two instants.

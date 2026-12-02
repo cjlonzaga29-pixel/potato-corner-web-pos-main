@@ -966,6 +966,18 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
     try {
       const denied = await get('/export?format=pdf', generateStaffToken(branchA, { userId: ana }));
       expect(denied.status).toBe(403);
+      const request = await fetch(url.slice(0, url.lastIndexOf('/runs/')) + '/rest-requests', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: [{ employee_id: ana, date: '2026-10-18', rest_day: true }],
+          reason: 'Verified a rest-day exception',
+          requested_by: supB.user_id,
+        }),
+      });
+      expect(request.status).toBe(201);
+      expect(await request.json()).toMatchObject({ data: { requested_by: supA.user_id } });
+
       const render = vi
         .spyOn(pdfRenderPool, 'render')
         .mockRejectedValueOnce(new PdfRenderError('PDF_BUSY'));
@@ -1105,6 +1117,45 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
     expect([...(anaDates.dates ?? [])]).toEqual(['2026-10-03']);
     expect([...(benDates.dates ?? [])]).toEqual(['2026-10-02']);
   });
+  it('blocks missing configuration and combines paid breaks and multiple shifts when reviewing OT', async () => {
+    await expectCode(
+      payrollService.createRun(supA, branchA, { ...cutoff, employee_id: ana }),
+      'POLICY_MISSING',
+    );
+    await payrollService.savePolicy(supA, branchA, effectivePolicy({ break_treatment: 'paid', default_overtime_rate: '120' }));
+    const first = await shift(ana, branchA, '2026-10-06 08:00', '2026-10-06 12:00');
+    await prisma.attendanceBreak.create({ data: {
+      attendanceRecordId: first.id,
+      startedAt: mnl('2026-10-06 10:00'),
+      endedAt: mnl('2026-10-06 10:30'),
+      startedBy: ana,
+      endedBy: ana,
+      endReason: 'resumed',
+    } });
+    await shift(ana, branchA, '2026-10-06 13:00', '2026-10-06 17:35');
+    const { run } = await payrollService.createRun(supA, branchA, { ...cutoff, employee_id: ana });
+    const missing = await payrollService.getRun(supA, branchA, run.id);
+    expect(missing.issues.map((entry) => entry.code)).toEqual(expect.arrayContaining(['EMPLOYEE_POLICY_MISSING', 'RATE_MISSING']));
+    await expectCode(payrollService.finalize(supA, branchA, run.id, {
+      expected_fingerprint: missing.fingerprint ?? '', acknowledge_scope: true,
+    }), 'BLOCKING_ISSUES');
+    await restSchedule(ana, []);
+    await addRate(supA, branchA, ana, '2026-10-01', '80');
+    const pending = await payrollService.getRun(supA, branchA, run.id);
+    expect(pending.employees[0]?.days?.[0]).toMatchObject({
+      worked_ms: 29_100_000, regular_ms: 28_800_000, overtime_ms: 2_100_000,
+    });
+    const overtime = pending.issues.find((entry) => entry.code === 'OVERTIME_REVIEW');
+    await expectCode(payrollService.addResolution(supA, branchA, run.id, {
+      issue_key: overtime?.key ?? '', expected_fingerprint: pending.fingerprint ?? '',
+      decision: 'approve', approved_minutes: 36, note: 'More than the computed 35 minutes',
+    }), 'INVALID_OVERTIME');
+    await approve(run.id, 'OVERTIME_REVIEW');
+    const ready = await payrollService.getRun(supA, branchA, run.id);
+    expect(ready.can_finalize).toBe(true);
+    expect(ready.totals.calculated_total).toBe('710.00');
+  });
+
   it('serializes attendance correction against employee finalization', async () => {
     await payrollService.savePolicy(supA, branchA, effectivePolicy());
     await restSchedule(ana, []);

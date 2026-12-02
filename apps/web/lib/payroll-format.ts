@@ -39,12 +39,7 @@ export function formatPayrollTime(iso: string | null, timeZone: string | undefin
 /** Clock time only, 12-hour, e.g. "7:55 PM". */
 export function formatPayrollClock(iso: string | null, timeZone: string | undefined): string {
   if (!iso) return '—';
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: timeZone ?? 'Asia/Manila',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  }).format(new Date(iso));
+  return new Intl.DateTimeFormat('en-US', { timeZone: timeZone ?? 'Asia/Manila', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(iso));
 }
 
 /** A recorded moment (calculated, finalized, paid…) with its date, 12-hour, e.g. "Oct 30, 2026, 8:00 AM". */
@@ -61,20 +56,7 @@ export function formatPayrollDateTime(iso: string | null, timeZone?: string): st
   }).format(new Date(iso));
 }
 
-const MONTHS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 
 function splitDateKey(key: string): { y: number; m: number; d: number } | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
@@ -95,8 +77,7 @@ export function formatPayrollPeriod(start: string, end: string): string {
   const b = splitDateKey(end);
   if (!a || !b) return `${start} to ${end}`;
   if (a.y !== b.y) return `${formatPayrollDate(start)} – ${formatPayrollDate(end)}`;
-  if (a.m !== b.m)
-    return `${MONTHS[a.m - 1] ?? ''} ${a.d} – ${MONTHS[b.m - 1] ?? ''} ${b.d}, ${b.y}`;
+  if (a.m !== b.m) return `${MONTHS[a.m - 1] ?? ''} ${a.d} – ${MONTHS[b.m - 1] ?? ''} ${b.d}, ${b.y}`;
   return `${MONTHS[a.m - 1] ?? ''} ${a.d}–${b.d}, ${b.y}`;
 }
 
@@ -107,14 +88,9 @@ export const BREAK_TREATMENT_LABELS = {
 } as const;
 
 /** Plain description of a saved pay-period scheme. */
-export function describePayPeriod(
-  periodType: 'monthly' | 'semi_monthly',
-  firstEndDay: number | null,
-): string {
+export function describePayPeriod(periodType: 'monthly' | 'semi_monthly', firstEndDay: number | null): string {
   if (periodType === 'monthly') return 'Monthly';
-  return firstEndDay
-    ? `Semi-monthly: 1–${firstEndDay} and ${firstEndDay + 1}–end of month`
-    : 'Semi-monthly';
+  return firstEndDay ? `Semi-monthly: 1–${firstEndDay} and ${firstEndDay + 1}–end of month` : 'Semi-monthly';
 }
 
 export const RUN_STATUS_LABELS = {
@@ -132,13 +108,7 @@ export const ADJUSTMENT_CATEGORY_LABELS: Record<string, string> = {
 };
 
 /** Common choices offered in the timezone picker; the API accepts any valid IANA zone. */
-export const PAYROLL_TIMEZONE_SUGGESTIONS = [
-  'Asia/Manila',
-  'Asia/Singapore',
-  'Asia/Hong_Kong',
-  'Asia/Tokyo',
-  'UTC',
-] as const;
+export const PAYROLL_TIMEZONE_SUGGESTIONS = ['Asia/Manila', 'Asia/Singapore', 'Asia/Hong_Kong', 'Asia/Tokyo', 'UTC'] as const;
 
 export function formatWorkDuration(ms: number): string {
   const seconds = Math.floor(ms / 1000);

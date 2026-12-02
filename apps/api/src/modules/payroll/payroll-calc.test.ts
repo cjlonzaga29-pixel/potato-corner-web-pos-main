@@ -9,13 +9,7 @@ import {
   parsePesoToCentavos,
   perMinuteDisplay,
 } from './payroll-money.js';
-import {
-  businessDateKey,
-  isPolicyPeriod,
-  periodContaining,
-  recentPeriods,
-  startOfBusinessDate,
-} from './payroll-time.js';
+import { businessDateKey, isPolicyPeriod, periodContaining, recentPeriods, startOfBusinessDate } from './payroll-time.js';
 
 const TZ = 'Asia/Manila';
 const H = 3_600_000;
@@ -51,30 +45,10 @@ function input(overrides: Partial<CalcInput> = {}): CalcInput {
     records: [],
     otherRecords: [],
     employees: new Map([
-      [
-        'emp-a',
-        {
-          id: 'emp-a',
-          name: 'Ana Reyes',
-          employeeCode: 'E-1',
-          role: 'staff',
-          assignments: [{ assignedAt: new Date('2026-01-01T00:00:00Z'), removedAt: null }],
-        },
-      ],
-      [
-        'emp-b',
-        {
-          id: 'emp-b',
-          name: 'Ben Cruz',
-          employeeCode: 'E-2',
-          role: 'staff',
-          assignments: [{ assignedAt: new Date('2026-01-01T00:00:00Z'), removedAt: null }],
-        },
-      ],
+      ['emp-a', { id: 'emp-a', name: 'Ana Reyes', employeeCode: 'E-1', role: 'staff', assignments: [{ assignedAt: new Date('2026-01-01T00:00:00Z'), removedAt: null }] }],
+      ['emp-b', { id: 'emp-b', name: 'Ben Cruz', employeeCode: 'E-2', role: 'staff', assignments: [{ assignedAt: new Date('2026-01-01T00:00:00Z'), removedAt: null }] }],
     ]),
-    rates: [
-      { id: 'rate-a1', employeeId: 'emp-a', effectiveFrom: '2026-01-01', hourlyRate: '80.00' },
-    ],
+    rates: [{ id: 'rate-a1', employeeId: 'emp-a', effectiveFrom: '2026-01-01', hourlyRate: '80.00' }],
     adjustments: [],
     resolutions: [],
     previousTotals: null,
@@ -111,32 +85,14 @@ describe('payroll money (exact integer arithmetic)', () => {
 describe('payroll periods and business dates', () => {
   const semi = { periodType: 'semi_monthly' as const, semiMonthlyFirstEndDay: 15 };
   it('builds semi-monthly and monthly periods, including February and leap years', () => {
-    expect(periodContaining('2026-10-15', semi)).toEqual({
-      start: '2026-10-01',
-      end: '2026-10-15',
-    });
-    expect(periodContaining('2026-10-16', semi)).toEqual({
-      start: '2026-10-16',
-      end: '2026-10-31',
-    });
-    expect(periodContaining('2026-02-20', semi)).toEqual({
-      start: '2026-02-16',
-      end: '2026-02-28',
-    });
-    expect(periodContaining('2028-02-20', semi)).toEqual({
-      start: '2028-02-16',
-      end: '2028-02-29',
-    });
-    expect(
-      periodContaining('2026-11-30', { periodType: 'monthly', semiMonthlyFirstEndDay: null }),
-    ).toEqual({ start: '2026-11-01', end: '2026-11-30' });
+    expect(periodContaining('2026-10-15', semi)).toEqual({ start: '2026-10-01', end: '2026-10-15' });
+    expect(periodContaining('2026-10-16', semi)).toEqual({ start: '2026-10-16', end: '2026-10-31' });
+    expect(periodContaining('2026-02-20', semi)).toEqual({ start: '2026-02-16', end: '2026-02-28' });
+    expect(periodContaining('2028-02-20', semi)).toEqual({ start: '2028-02-16', end: '2028-02-29' });
+    expect(periodContaining('2026-11-30', { periodType: 'monthly', semiMonthlyFirstEndDay: null })).toEqual({ start: '2026-11-01', end: '2026-11-30' });
     expect(isPolicyPeriod({ start: '2026-10-01', end: '2026-10-15' }, semi)).toBe(true);
     expect(isPolicyPeriod({ start: '2026-10-01', end: '2026-10-31' }, semi)).toBe(false);
-    expect(recentPeriods('2026-10-20', semi, 3).map((p) => p.start)).toEqual([
-      '2026-10-16',
-      '2026-10-01',
-      '2026-09-16',
-    ]);
+    expect(recentPeriods('2026-10-20', semi, 3).map((p) => p.start)).toEqual(['2026-10-16', '2026-10-01', '2026-09-16']);
   });
 
   it('uses the policy timezone for business dates and period windows', () => {
@@ -149,19 +105,13 @@ describe('payroll periods and business dates', () => {
     expect(w.from.toISOString()).toBe('2026-09-30T16:00:00.000Z');
     expect(w.to.toISOString()).toBe('2026-10-15T16:00:00.000Z');
     // A zone with DST still lands on local midnight.
-    expect(startOfBusinessDate('2026-07-01', 'America/New_York').toISOString()).toBe(
-      '2026-07-01T04:00:00.000Z',
-    );
+    expect(startOfBusinessDate('2026-07-01', 'America/New_York').toISOString()).toBe('2026-07-01T04:00:00.000Z');
   });
 });
 
 describe('calculatePayroll', () => {
   it('pays a plain shift at the hourly rate', () => {
-    const r = calculatePayroll(
-      input({
-        records: [rec({ clockIn: mnl('2026-10-02 08:00'), clockOut: mnl('2026-10-02 16:00') })],
-      }),
-    );
+    const r = calculatePayroll(input({ records: [rec({ clockIn: mnl('2026-10-02 08:00'), clockOut: mnl('2026-10-02 16:00') })] }));
     expect(r.employees[0]?.payable_ms).toBe(8 * H);
     expect(r.employees[0]?.basic_pay).toBe('640.00');
     expect(r.canFinalize).toBe(true);
@@ -188,30 +138,10 @@ describe('calculatePayroll', () => {
       { id: 'b1', startedAt: mnl('2026-10-02 10:00'), endedAt: mnl('2026-10-02 10:20') },
       { id: 'b2', startedAt: mnl('2026-10-02 12:00'), endedAt: mnl('2026-10-02 12:40') },
     ];
-    const record = rec({
-      clockIn: mnl('2026-10-02 08:00'),
-      clockOut: mnl('2026-10-02 17:00'),
-      breakMinutes: 60,
-      breaks,
-    });
-    const paid = calculatePayroll(
-      input({
-        policy: { version: 1, timezone: TZ, breakTreatment: 'paid', paidBreakLimitMinutes: null },
-        records: [record],
-      }),
-    );
+    const record = rec({ clockIn: mnl('2026-10-02 08:00'), clockOut: mnl('2026-10-02 17:00'), breakMinutes: 60, breaks });
+    const paid = calculatePayroll(input({ policy: { version: 1, timezone: TZ, breakTreatment: 'paid', paidBreakLimitMinutes: null }, records: [record] }));
     expect(paid.employees[0]?.payable_ms).toBe(9 * H);
-    const limited = calculatePayroll(
-      input({
-        policy: {
-          version: 1,
-          timezone: TZ,
-          breakTreatment: 'paid_up_to_limit',
-          paidBreakLimitMinutes: 30,
-        },
-        records: [record],
-      }),
-    );
+    const limited = calculatePayroll(input({ policy: { version: 1, timezone: TZ, breakTreatment: 'paid_up_to_limit', paidBreakLimitMinutes: 30 }, records: [record] }));
     const s = limited.employees[0]?.shifts[0];
     // 20 min (all of b1) + 10 min of b2 paid; 30 min of b2 unpaid.
     expect(s?.breaks.map((b) => [b.paid_minutes, b.unpaid_minutes])).toEqual([
@@ -222,11 +152,7 @@ describe('calculatePayroll', () => {
   });
 
   it('falls back to legacy break_minutes only when there are no intervals, and flags it', () => {
-    const record = rec({
-      clockIn: mnl('2026-10-03 08:00'),
-      clockOut: mnl('2026-10-03 17:00'),
-      breakMinutes: 60,
-    });
+    const record = rec({ clockIn: mnl('2026-10-03 08:00'), clockOut: mnl('2026-10-03 17:00'), breakMinutes: 60 });
     const r = calculatePayroll(input({ records: [record] }));
     expect(r.employees[0]?.shifts[0]?.break_source).toBe('legacy_total');
     expect(r.employees[0]?.payable_ms).toBe(8 * H);
@@ -263,14 +189,7 @@ describe('calculatePayroll', () => {
   });
 
   it('blocks on a missing rate rather than paying zero', () => {
-    const r = calculatePayroll(
-      input({
-        rates: [
-          { id: 'late', employeeId: 'emp-a', effectiveFrom: '2026-10-10', hourlyRate: '80.00' },
-        ],
-        records: [rec({ clockIn: mnl('2026-10-05 08:00'), clockOut: mnl('2026-10-05 12:00') })],
-      }),
-    );
+    const r = calculatePayroll(input({ rates: [{ id: 'late', employeeId: 'emp-a', effectiveFrom: '2026-10-10', hourlyRate: '80.00' }], records: [rec({ clockIn: mnl('2026-10-05 08:00'), clockOut: mnl('2026-10-05 12:00') })] }));
     expect(r.issues.find((i) => i.code === 'RATE_MISSING')?.severity).toBe('blocking');
     expect(r.employees[0]?.basic_pay).toBe('0.00');
     expect(r.canFinalize).toBe(false);
@@ -278,11 +197,7 @@ describe('calculatePayroll', () => {
 
   it('flags open attendance, open/overlapping/out-of-shift breaks and overlapping records without inventing times', () => {
     const open = rec({ clockIn: mnl('2026-10-04 08:00'), clockOut: null });
-    const openBreak = rec({
-      clockIn: mnl('2026-10-05 08:00'),
-      clockOut: mnl('2026-10-05 12:00'),
-      breaks: [{ id: 'ob', startedAt: mnl('2026-10-05 10:00'), endedAt: null }],
-    });
+    const openBreak = rec({ clockIn: mnl('2026-10-05 08:00'), clockOut: mnl('2026-10-05 12:00'), breaks: [{ id: 'ob', startedAt: mnl('2026-10-05 10:00'), endedAt: null }] });
     const overlapBreaks = rec({
       clockIn: mnl('2026-10-06 08:00'),
       clockOut: mnl('2026-10-06 12:00'),
@@ -291,38 +206,16 @@ describe('calculatePayroll', () => {
         { id: 'x2', startedAt: mnl('2026-10-06 09:30'), endedAt: mnl('2026-10-06 10:30') },
       ],
     });
-    const outside = rec({
-      clockIn: mnl('2026-10-07 08:00'),
-      clockOut: mnl('2026-10-07 12:00'),
-      breaks: [{ id: 'o1', startedAt: mnl('2026-10-07 11:30'), endedAt: mnl('2026-10-07 12:30') }],
-    });
-    const mine = rec({
-      id: 'mine',
-      clockIn: mnl('2026-10-08 08:00'),
-      clockOut: mnl('2026-10-08 12:00'),
-    });
+    const outside = rec({ clockIn: mnl('2026-10-07 08:00'), clockOut: mnl('2026-10-07 12:00'), breaks: [{ id: 'o1', startedAt: mnl('2026-10-07 11:30'), endedAt: mnl('2026-10-07 12:30') }] });
+    const mine = rec({ id: 'mine', clockIn: mnl('2026-10-08 08:00'), clockOut: mnl('2026-10-08 12:00') });
     const r = calculatePayroll(
       input({
         records: [open, openBreak, overlapBreaks, outside, mine],
-        otherRecords: [
-          {
-            id: 'elsewhere',
-            employeeId: 'emp-a',
-            clockIn: mnl('2026-10-08 11:00'),
-            clockOut: mnl('2026-10-08 15:00'),
-          },
-        ],
+        otherRecords: [{ id: 'elsewhere', employeeId: 'emp-a', clockIn: mnl('2026-10-08 11:00'), clockOut: mnl('2026-10-08 15:00') }],
       }),
     );
     const codes = r.issues.map((i) => i.code);
-    expect(codes).toEqual(
-      expect.arrayContaining([
-        'OPEN_ATTENDANCE',
-        'OPEN_BREAK',
-        'INVALID_INTERVAL',
-        'OVERLAPPING_ATTENDANCE',
-      ]),
-    );
+    expect(codes).toEqual(expect.arrayContaining(['OPEN_ATTENDANCE', 'OPEN_BREAK', 'INVALID_INTERVAL', 'OVERLAPPING_ATTENDANCE']));
     const shifts = r.employees[0]?.shifts ?? [];
     expect(shifts[0]?.clock_out).toBeNull();
     // Only the clean (if overlapping-with-another-branch) shift has payable time; invalid ones pay nothing.
@@ -337,19 +230,7 @@ describe('calculatePayroll', () => {
     expect(ot?.key).toBe('overtime:emp-a:2026-10-02');
     expect(before.employees[0]?.basic_pay).toBe('800.00'); // straight time only; no premium invented
     expect(before.canFinalize).toBe(false);
-    const after = calculatePayroll(
-      input({
-        records,
-        resolutions: [
-          {
-            issueKey: 'overtime:emp-a:2026-10-02',
-            note: 'Approved schedule; premium paid as allowance',
-            byName: 'Sam',
-            at: new Date('2026-10-16T00:00:00Z'),
-          },
-        ],
-      }),
-    );
+    const after = calculatePayroll(input({ records, resolutions: [{ issueKey: 'overtime:emp-a:2026-10-02', note: 'Approved schedule; premium paid as allowance', byName: 'Sam', at: new Date('2026-10-16T00:00:00Z') }] }));
     expect(after.canFinalize).toBe(true);
     expect(after.fingerprint).not.toBe(before.fingerprint);
   });
@@ -370,59 +251,22 @@ describe('calculatePayroll', () => {
       voided_at: null,
       void_reason: null,
     });
-    const ok = calculatePayroll(
-      input({
-        records,
-        adjustments: [adj('a', 'earning', '50.10'), adj('bb', 'deduction', '20.05')],
-      }),
-    );
-    expect(ok.employees[0]).toMatchObject({
-      basic_pay: '320.00',
-      earnings_adjustments: '50.10',
-      deductions: '20.05',
-      calculated_total: '350.05',
-    });
-    const negative = calculatePayroll(
-      input({ records, adjustments: [adj('c', 'deduction', '400.00')] }),
-    );
+    const ok = calculatePayroll(input({ records, adjustments: [adj('a', 'earning', '50.10'), adj('bb', 'deduction', '20.05')] }));
+    expect(ok.employees[0]).toMatchObject({ basic_pay: '320.00', earnings_adjustments: '50.10', deductions: '20.05', calculated_total: '350.05' });
+    const negative = calculatePayroll(input({ records, adjustments: [adj('c', 'deduction', '400.00')] }));
     expect(negative.issues.find((i) => i.code === 'NEGATIVE_TOTAL')?.severity).toBe('blocking');
-    const voided = calculatePayroll(
-      input({
-        records,
-        adjustments: [
-          {
-            ...adj('d', 'deduction', '400.00'),
-            voided_at: '2026-10-16T01:00:00.000Z',
-            void_reason: 'entered twice',
-          },
-        ],
-      }),
-    );
+    const voided = calculatePayroll(input({ records, adjustments: [{ ...adj('d', 'deduction', '400.00'), voided_at: '2026-10-16T01:00:00.000Z', void_reason: 'entered twice' }] }));
     expect(voided.employees[0]?.calculated_total).toBe('320.00');
   });
 
   it('rounds once per employee and rate, so the breakdown always adds up to basic pay', () => {
     // 7h 59m 31s at 75.55/h across three shifts: exact = 603.6913..., not a sum of per-shift roundings.
     const records = [
-      rec({
-        clockIn: mnl('2026-10-02 08:00:00'.slice(0, 16)),
-        clockOut: new Date(mnl('2026-10-02 10:00').getTime() + 40_333),
-      }),
-      rec({
-        clockIn: mnl('2026-10-03 08:00'),
-        clockOut: new Date(mnl('2026-10-03 10:00').getTime() + 40_333),
-      }),
-      rec({
-        clockIn: mnl('2026-10-04 08:00'),
-        clockOut: new Date(mnl('2026-10-04 11:58').getTime() + 30_334),
-      }),
+      rec({ clockIn: mnl('2026-10-02 08:00:00'.slice(0, 16)), clockOut: new Date(mnl('2026-10-02 10:00').getTime() + 40_333) }),
+      rec({ clockIn: mnl('2026-10-03 08:00'), clockOut: new Date(mnl('2026-10-03 10:00').getTime() + 40_333) }),
+      rec({ clockIn: mnl('2026-10-04 08:00'), clockOut: new Date(mnl('2026-10-04 11:58').getTime() + 30_334) }),
     ];
-    const r = calculatePayroll(
-      input({
-        rates: [{ id: 'r', employeeId: 'emp-a', effectiveFrom: '2026-01-01', hourlyRate: '75.55' }],
-        records,
-      }),
-    );
+    const r = calculatePayroll(input({ rates: [{ id: 'r', employeeId: 'emp-a', effectiveFrom: '2026-01-01', hourlyRate: '75.55' }], records }));
     const e = r.employees[0];
     const totalMs = 2 * (2 * H + 40_333) + (3 * H + 58 * M + 30_334);
     expect(e?.payable_ms).toBe(totalMs);
@@ -432,56 +276,20 @@ describe('calculatePayroll', () => {
   });
 
   it('excludes non-staff attendance, blocks without a policy or attendance, and on a stale period shape', () => {
-    const employees = new Map([
-      ['sup', { id: 'sup', name: 'Sup', employeeCode: null, role: 'supervisor', assignments: [] }],
-    ]);
-    const r = calculatePayroll(
-      input({
-        employees,
-        records: [
-          rec({
-            employeeId: 'sup',
-            clockIn: mnl('2026-10-02 08:00'),
-            clockOut: mnl('2026-10-02 12:00'),
-          }),
-        ],
-      }),
-    );
+    const employees = new Map([['sup', { id: 'sup', name: 'Sup', employeeCode: null, role: 'supervisor', assignments: [] }]]);
+    const r = calculatePayroll(input({ employees, records: [rec({ employeeId: 'sup', clockIn: mnl('2026-10-02 08:00'), clockOut: mnl('2026-10-02 12:00') })] }));
     expect(r.employees).toHaveLength(0);
-    expect(r.issues.map((i) => i.code)).toEqual(
-      expect.arrayContaining(['NON_STAFF_EXCLUDED', 'NO_ATTENDANCE']),
-    );
+    expect(r.issues.map((i) => i.code)).toEqual(expect.arrayContaining(['NON_STAFF_EXCLUDED', 'NO_ATTENDANCE']));
     expect(calculatePayroll(input({ policy: null })).issues[0]?.code).toBe('POLICY_MISSING');
-    expect(calculatePayroll(input({ periodMatchesPolicy: false })).issues[0]?.code).toBe(
-      'PERIOD_POLICY_MISMATCH',
-    );
+    expect(calculatePayroll(input({ periodMatchesPolicy: false })).issues[0]?.code).toBe('PERIOD_POLICY_MISMATCH');
   });
 
   it('warns when no recorded assignment covers the shift, and marks corrected records', () => {
-    const employees = new Map([
-      [
-        'emp-a',
-        {
-          id: 'emp-a',
-          name: 'Ana',
-          employeeCode: null,
-          role: 'staff',
-          assignments: [{ assignedAt: new Date('2026-10-10T00:00:00Z'), removedAt: null }],
-        },
-      ],
-    ]);
+    const employees = new Map([['emp-a', { id: 'emp-a', name: 'Ana', employeeCode: null, role: 'staff', assignments: [{ assignedAt: new Date('2026-10-10T00:00:00Z'), removedAt: null }] }]]);
     const r = calculatePayroll(
       input({
         employees,
-        records: [
-          rec({
-            clockIn: mnl('2026-10-02 08:00'),
-            clockOut: mnl('2026-10-02 12:00'),
-            originalRecordId: 'orig',
-            correctedByName: 'Sam',
-            correctionReason: 'forgot to clock out',
-          }),
-        ],
+        records: [rec({ clockIn: mnl('2026-10-02 08:00'), clockOut: mnl('2026-10-02 12:00'), originalRecordId: 'orig', correctedByName: 'Sam', correctionReason: 'forgot to clock out' })],
       }),
     );
     expect(r.issues.find((i) => i.code === 'ASSIGNMENT_NOT_COVERING')?.severity).toBe('warning');
@@ -490,24 +298,13 @@ describe('calculatePayroll', () => {
   });
 
   it('is deterministic: identical inputs give an identical fingerprint; any input change alters it', () => {
-    const records = [
-      rec({ id: 'fixed', clockIn: mnl('2026-10-02 08:00'), clockOut: mnl('2026-10-02 12:00') }),
-    ];
+    const records = [rec({ id: 'fixed', clockIn: mnl('2026-10-02 08:00'), clockOut: mnl('2026-10-02 12:00') })];
     const a = calculatePayroll(input({ records }));
     const b = calculatePayroll(input({ records }));
     expect(a.fingerprint).toBe(b.fingerprint);
-    const c = calculatePayroll(
-      input({
-        records,
-        rates: [
-          { id: 'rate-a1', employeeId: 'emp-a', effectiveFrom: '2026-01-01', hourlyRate: '80.01' },
-        ],
-      }),
-    );
+    const c = calculatePayroll(input({ records, rates: [{ id: 'rate-a1', employeeId: 'emp-a', effectiveFrom: '2026-01-01', hourlyRate: '80.01' }] }));
     expect(c.fingerprint).not.toBe(a.fingerprint);
-    const d = calculatePayroll(
-      input({ records: [{ ...records[0], clockOut: mnl('2026-10-02 12:01') } as CalcRecord] }),
-    );
+    const d = calculatePayroll(input({ records: [{ ...records[0], clockOut: mnl('2026-10-02 12:01') } as CalcRecord] }));
     expect(d.fingerprint).not.toBe(a.fingerprint);
   });
 });

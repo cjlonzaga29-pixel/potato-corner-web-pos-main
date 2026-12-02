@@ -100,7 +100,7 @@ export function businessTime(dateKey: string, hour: number, timeZone: string, mi
   );
   const candidates = [...offsets].map((offset) => wall - offset).sort((a, b) => a - b);
   const exact = candidates.find((t) => t + offsetMs(new Date(t), timeZone) === wall);
-  return new Date(exact ?? candidates.at(-1)!);
+  return new Date(exact ?? Math.max(...candidates));
 }
 
 export function addDays(dateKey: string, days: number): string {

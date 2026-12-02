@@ -329,9 +329,10 @@ export function usePayrollRoster(branchId: string | null, input: PayrollRosterQu
     queryKey: [...payrollKeys.branch(branchId ?? ''), 'roster', input],
     enabled: Boolean(branchId && input),
     queryFn: async () => {
-      const query = new URLSearchParams({ ...input!, page: String(input!.page) });
+      if (!input || !branchId) throw new PayrollApiError('Choose a branch and pay period', null);
+      const query = new URLSearchParams({ ...input, page: String(input.page) });
       return unwrap(
-        await apiClient<PayrollRosterResponse>(`${base(branchId!)}/roster?${query}`),
+        await apiClient<PayrollRosterResponse>(`${base(branchId)}/roster?${query}`),
         'Failed to load payroll employees',
       );
     },

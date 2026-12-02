@@ -302,8 +302,16 @@ export const payrollRepository = {
     client: Client = prisma,
   ) {
     return (
-      await payrollRepository.findRestDatesForEmployees(branchId, [employeeId], start, end, client)
-    ).get(employeeId)!;
+      (
+        await payrollRepository.findRestDatesForEmployees(
+          branchId,
+          [employeeId],
+          start,
+          end,
+          client,
+        )
+      ).get(employeeId) ?? { dates: null, pendingDates: new Set<string>() }
+    );
   },
 
   async findRestDatesForEmployees(

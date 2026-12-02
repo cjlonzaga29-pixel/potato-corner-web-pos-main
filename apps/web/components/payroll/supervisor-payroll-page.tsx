@@ -229,10 +229,11 @@ function PayrollRoster({ branchId, onConfigure }: { branchId: string; onConfigur
                             size="sm"
                             variant="outline"
                             onClick={(event) => {
+                              if (!row.revision_run_id) return;
                               opener.current = event.currentTarget;
                               setSelection({
                                 employeeId: row.employee_id,
-                                runId: row.revision_run_id!,
+                                runId: row.revision_run_id,
                               });
                             }}
                           >

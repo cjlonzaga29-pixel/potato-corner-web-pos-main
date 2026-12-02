@@ -187,24 +187,19 @@ function AttendanceCorrection({
   const query = useQueryClient();
   const start = exactValue(clockIn, shift.clock_in);
   const end = exactValue(clockOut, shift.clock_out);
-  const proposed = intervals.map((interval) => ({
-    started_at: exactValue(interval.start, interval.originalStart),
-    ended_at: exactValue(interval.end, interval.originalEnd),
-  }));
+  const proposed = intervals.flatMap((interval) => {
+    const started_at = exactValue(interval.start, interval.originalStart);
+    const ended_at = exactValue(interval.end, interval.originalEnd);
+    return started_at && ended_at ? [{ started_at, ended_at }] : [];
+  });
   const valid = Boolean(
-    start &&
-    end &&
-    Date.parse(end) > Date.parse(start) &&
-    proposed.every((interval) => interval.started_at && interval.ended_at),
+    start && end && Date.parse(end) > Date.parse(start) && proposed.length === intervals.length,
   );
   const breakMs =
     intervals.length > 0
       ? proposed.reduce(
           (sum, interval) =>
-            sum +
-            (interval.started_at && interval.ended_at
-              ? Math.max(0, Date.parse(interval.ended_at) - Date.parse(interval.started_at))
-              : 0),
+            sum + Math.max(0, Date.parse(interval.ended_at) - Date.parse(interval.started_at)),
           0,
         )
       : Number(legacy || 0) * 60_000;
@@ -218,12 +213,7 @@ function AttendanceCorrection({
     correction_reason: reason.trim(),
     ...(legacy && intervals.length === 0
       ? { break_minutes: Number(legacy) }
-      : {
-          break_intervals: proposed.map((interval) => ({
-            started_at: interval.started_at!,
-            ended_at: interval.ended_at!,
-          })),
-        }),
+      : { break_intervals: proposed }),
   };
   function submit(event: React.FormEvent) {
     event.preventDefault();

@@ -177,19 +177,21 @@ function nightOverlapMs(
   startClock = '22:00',
   endClock = '06:00',
 ): number {
+  const startHour = Number(startClock.slice(0, 2));
+  const startMinute = Number(startClock.slice(3));
+  const endHour = Number(endClock.slice(0, 2));
+  const endMinute = Number(endClock.slice(3));
   let total = 0;
   for (const piece of pieces) {
     const firstDate = addDays(businessDateKey(new Date(piece.start), timeZone), -1);
     const lastDate = businessDateKey(new Date(piece.end), timeZone);
     for (let date = firstDate; date <= lastDate; date = addDays(date, 1)) {
-      const [startHour, startMinute] = startClock.split(':').map(Number);
-      const [endHour, endMinute] = endClock.split(':').map(Number);
-      const nightStart = businessTime(date, startHour!, timeZone, startMinute!).getTime();
+      const nightStart = businessTime(date, startHour, timeZone, startMinute).getTime();
       const nightEnd = businessTime(
         addDays(date, startClock > endClock ? 1 : 0),
-        endHour!,
+        endHour,
         timeZone,
-        endMinute!,
+        endMinute,
       ).getTime();
       total += Math.max(0, Math.min(piece.end, nightEnd) - Math.max(piece.start, nightStart));
     }

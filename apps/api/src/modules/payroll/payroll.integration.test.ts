@@ -823,10 +823,10 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
     );
     expect(issue).toBeDefined();
     const input = {
-      issue_key: issue!.key,
+      issue_key: issue?.key ?? '',
       decision: 'approve' as const,
       note: 'Reviewed and approved',
-      expected_fingerprint: detail.fingerprint!,
+      expected_fingerprint: detail.fingerprint ?? '',
     };
     const preview = await payrollService.previewResolution(supA, branchA, runId, input);
     await payrollService.addResolution(supA, branchA, runId, input);
@@ -881,7 +881,7 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
     expect(review.can_finalize).toBe(true);
     expect(review.totals.calculated_total).toBe('1488.33');
     const finalize = {
-      expected_fingerprint: review.fingerprint!,
+      expected_fingerprint: review.fingerprint ?? '',
       acknowledge_scope: true as const,
     };
     await expectCode(
@@ -925,7 +925,7 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
     const updated = await payrollService.getRun(supA, branchA, draft.id);
     await payrollService.finalize(supA, branchA, draft.id, {
       ...finalize,
-      expected_fingerprint: updated.fingerprint!,
+      expected_fingerprint: updated.fingerprint ?? '',
     });
     expect((await payrollService.getRun(admin, branchA, run.id)).status).toBe('superseded');
     expect(
@@ -942,7 +942,7 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
     const { run } = await payrollService.createRun(supA, branchA, { ...cutoff, employee_id: ana });
     const detail = await payrollService.getRun(supA, branchA, run.id);
     await payrollService.finalize(supA, branchA, run.id, {
-      expected_fingerprint: detail.fingerprint!,
+      expected_fingerprint: detail.fingerprint ?? '',
       acknowledge_scope: true,
     });
     const { app } = await import('../../app.js');
@@ -1028,10 +1028,10 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
     const pending = await payrollService.getRun(supA, branchA, run.id);
     expect(pending.can_finalize).toBe(false);
     await payrollService.addResolution(supA, branchA, run.id, {
-      issue_key: pending.issues.find((item) => item.code === 'REST_DAY_WORK')!.key,
+      issue_key: pending.issues.find((item) => item.code === 'REST_DAY_WORK')?.key ?? '',
       decision: 'reject',
       note: 'Need a schedule review',
-      expected_fingerprint: pending.fingerprint!,
+      expected_fingerprint: pending.fingerprint ?? '',
     });
     const rejected = await payrollService.getRun(supA, branchA, run.id);
     expect(rejected.can_finalize).toBe(false);
@@ -1102,8 +1102,8 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
       '2026-10-02',
       '2026-10-03',
     );
-    expect([...anaDates.dates!]).toEqual(['2026-10-03']);
-    expect([...benDates.dates!]).toEqual(['2026-10-02']);
+    expect([...(anaDates.dates ?? [])]).toEqual(['2026-10-03']);
+    expect([...(benDates.dates ?? [])]).toEqual(['2026-10-02']);
   });
   it('serializes attendance correction against employee finalization', async () => {
     await payrollService.savePolicy(supA, branchA, effectivePolicy());
@@ -1114,7 +1114,7 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
     const reviewed = await payrollService.getRun(supA, branchA, run.id);
     const events = await Promise.allSettled([
       payrollService.finalize(supA, branchA, run.id, {
-        expected_fingerprint: reviewed.fingerprint!,
+        expected_fingerprint: reviewed.fingerprint ?? '',
         acknowledge_scope: true,
       }),
       attendanceService.manualOverride(
@@ -1137,7 +1137,7 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
       expect(events[0]?.reason).toMatchObject({ code: 'STALE_PREVIEW' });
       expect(after.totals.calculated_total).toBe('400.00');
       await payrollService.finalize(supA, branchA, run.id, {
-        expected_fingerprint: after.fingerprint!,
+        expected_fingerprint: after.fingerprint ?? '',
         acknowledge_scope: true,
       });
     }
@@ -1152,7 +1152,7 @@ describe.skipIf(!isLocalDatabase)('payroll integration (real Postgres)', () => {
     const { run } = await payrollService.createRun(supA, branchA, { ...cutoff, employee_id: ben });
     const review = await payrollService.getRun(supA, branchA, run.id);
     await payrollService.finalize(supA, branchA, run.id, {
-      expected_fingerprint: review.fingerprint!,
+      expected_fingerprint: review.fingerprint ?? '',
       acknowledge_scope: true,
     });
     await payrollService.markPaid(supA, branchA, run.id, 'Recorded payment fixture');

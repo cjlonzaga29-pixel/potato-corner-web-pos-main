@@ -1226,8 +1226,10 @@ export const payrollService = {
     return prisma.$transaction(async (tx) => {
       await repo.lock(tx, payrollBranchLockId(branchId));
       const dates = input.changes.map((change) => change.date).sort();
-      const start = dates[0]!;
-      const end = dates.at(-1)!;
+      const [start] = dates;
+      const end = dates.at(-1);
+      if (!start || !end)
+        throw new PayrollError('INVALID_REST_CHANGE', 'Choose a date for the rest-day change', 422);
       if (repo.dateOnly(end).getTime() - repo.dateOnly(start).getTime() > 31 * 86_400_000) {
         throw new PayrollError('INVALID_REST_CHANGE', 'Keep rest-day changes within 31 days', 422);
       }
@@ -1396,16 +1398,16 @@ export const payrollService = {
     const policy = history[0];
     if (!policy) return { configured: false, periods: [], runs: summaries };
     const dated = history
-      .filter((entry) => entry.effectiveFrom)
-      .sort(
-        (a, b) => b.effectiveFrom!.getTime() - a.effectiveFrom!.getTime() || b.version - a.version,
-      );
+      .flatMap((policy) =>
+        policy.effectiveFrom ? [{ date: dateKeyOf(policy.effectiveFrom), policy }] : [],
+      )
+      .sort((a, b) => b.date.localeCompare(a.date) || b.policy.version - a.policy.version);
     const legacy = history.find((entry) => !entry.effectiveFrom);
     const today = businessDateKey(new Date(), policy.timezone);
     let cursor = today;
     const periods: PayrollPeriodsResponse['periods'] = [];
     for (let i = 0; i < 12; i += 1) {
-      const effective = dated.find((entry) => dateKeyOf(entry.effectiveFrom!) <= cursor) ?? legacy;
+      const effective = dated.find((entry) => entry.date <= cursor)?.policy ?? legacy;
       if (!effective) break;
       const p = periodContaining(cursor, effective);
       periods.push({
@@ -1670,7 +1672,13 @@ export const payrollService = {
       if (run.status !== 'draft')
         throw new PayrollError('RUN_NOT_DRAFT', 'Adjustments can only be added to a draft', 409);
       const { calc } = await computeRun(run, regularShiftMinutes, tx);
-      if (!calc.employees.some((e) => e.employee_id === input.employee_id && (!run.employeeId || e.shifts.length > 0 || e.adjustments.length > 0))) {
+      if (
+        !calc.employees.some(
+          (e) =>
+            e.employee_id === input.employee_id &&
+            (!run.employeeId || e.shifts.length > 0 || e.adjustments.length > 0),
+        )
+      ) {
         throw new PayrollError(
           'EMPLOYEE_NOT_IN_RUN',
           'This employee has no attendance at this branch in this period',

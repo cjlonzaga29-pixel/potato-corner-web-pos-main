@@ -131,9 +131,9 @@ export function PayrollRestRequests({
               value={mode}
               onChange={(event) => setMode(event.target.value as typeof mode)}
             >
-              <option value="swap">Move this employee's rest day</option>
+              <option value="swap">Move this employee&apos;s rest day</option>
               <option value="exception">Add a one-day exception</option>
-              <option value="exchange">Exchange two employees' rest days</option>
+              <option value="exchange">Exchange two employees&apos; rest days</option>
             </select>
           </label>
           <div className="grid gap-2 sm:grid-cols-2">

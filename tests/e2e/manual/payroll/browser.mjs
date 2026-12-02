@@ -1,4 +1,4 @@
-﻿import { chromium, expect } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { WEB, OUT, login, waitForController } from '../p62/lib.mjs';
@@ -57,9 +57,9 @@ async function fixture() {
   return { branch, employee, shift };
 }
 
-async function chooseBranch(page, from, to) {
+async function chooseBranch(page, to) {
   if (await page.getByRole('button', { name: to, exact: true }).count()) return;
-  await page.getByRole('button', { name: from, exact: true }).first().click();
+  await page.locator('button[aria-haspopup=menu].justify-between').first().click();
   await page.getByRole('menuitem', { name: new RegExp(to) }).click();
 }
 
@@ -69,7 +69,14 @@ async function screen(page, name) {
 
 await mkdir(OUT, { recursive: true });
 const { branch, employee, shift } = await fixture();
-const browser = await chromium.launch({ headless: process.env.P62_HEADED !== '1' });
+const otherBranch = await prisma.branch.findUniqueOrThrow({
+  where: { code: 'MAIN01' },
+  select: { name: true },
+});
+const browser = await chromium.launch({
+  headless: process.env.P62_HEADED !== '1',
+  executablePath: process.env.PAYROLL_CHROMIUM_EXECUTABLE,
+});
 try {
   const supervisor = await browser.newContext({
     viewport: { width: 1366, height: 850 },
@@ -78,15 +85,16 @@ try {
     acceptDownloads: true,
   });
   const page = await supervisor.newPage();
+  page.setDefaultTimeout(12000);
   await login(page, 'supervisor');
   await waitForController(page);
   await page.goto(WEB + supervisorPath);
-  await chooseBranch(page, 'Main Branch', branchName);
+  await chooseBranch(page, branchName);
   await page.getByRole('button', { name: 'Payroll Settings', exact: true }).click();
   await page.getByLabel('Business timezone').fill('Asia/Manila');
   await page.getByText('Semi-monthly (two cutoffs)', { exact: true }).click();
   await page.getByLabel('First cutoff day').fill('15');
-  await page.getByRole('radio', { name: 'Unpaid', exact: true }).click();
+  await page.getByRole('radio', { name: 'Breaks are unpaid', exact: true }).click();
   await page.getByLabel('Effective cutoff start').fill(cutoffStart);
   await page.getByLabel('Regular shift length in minutes').fill('480');
   await page.getByLabel('Branch hourly OT rate (optional)').fill('120');
@@ -101,7 +109,7 @@ try {
   const schedule = page
     .locator('form')
     .filter({ has: page.getByRole('heading', { name: 'Recurring rest days' }) });
-  await schedule.getByLabel('Employee', { exact: true }).selectOption(employee.id);
+  await schedule.getByRole('combobox').selectOption(employee.id);
   await schedule.getByLabel('Effective from').fill(cutoffStart);
   await schedule
     .getByLabel(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday], { exact: true })
@@ -111,9 +119,7 @@ try {
   await expect(schedule.getByLabel('Effective from')).toHaveValue('');
   await screen(page, 'payroll-settings');
   await page.getByRole('button', { name: 'Back to payroll', exact: true }).first().click();
-  await page
-    .getByLabel('Pay period', { exact: true })
-    .selectOption(cutoffStart + '/' + previous + '-15');
+  await page.getByLabel('Pay period').selectOption(cutoffStart + '/' + previous + '-15');
   const row = page.getByRole('row').filter({ hasText: staffName });
   await expect(row).toContainText('Needs review');
   await row.getByRole('button', { name: 'Edit Pay Rate' }).click();
@@ -229,23 +235,26 @@ try {
   await page.getByRole('link', { name: 'Payroll Reports', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: staffName })).toContainText('887.50');
   await screen(page, 'payroll-supervisor-reports');
-  await page.evaluate((employeeName) => {
-    const content = document.querySelector('main');
-    window.payrollBranchFlash = false;
-    if (!content) throw new Error('Missing report content');
-    const observer = new MutationObserver(() => {
-      const text = content.textContent ?? '';
-      if (
-        text.includes('Main Branch') &&
-        [...content.querySelectorAll('tr')].some((row) => row.textContent?.includes(employeeName))
-      ) {
-        window.payrollBranchFlash = true;
-      }
-    });
-    observer.observe(content, { childList: true, subtree: true, characterData: true });
-    window.stopPayrollBranchObserver = () => observer.disconnect();
-  }, staffName);
-  await chooseBranch(page, branchName, 'Main Branch');
+  await page.evaluate(
+    ({ employeeName, branchLabel }) => {
+      const content = document.querySelector('main');
+      window.payrollBranchFlash = false;
+      if (!content) throw new Error('Missing report content');
+      const observer = new MutationObserver(() => {
+        const text = content.textContent ?? '';
+        if (
+          text.includes(branchLabel) &&
+          [...content.querySelectorAll('tr')].some((row) => row.textContent?.includes(employeeName))
+        ) {
+          window.payrollBranchFlash = true;
+        }
+      });
+      observer.observe(content, { childList: true, subtree: true, characterData: true });
+      window.stopPayrollBranchObserver = () => observer.disconnect();
+    },
+    { employeeName: staffName, branchLabel: otherBranch.name },
+  );
+  await chooseBranch(page, otherBranch.name);
   await expect(page.getByRole('row').filter({ hasText: staffName })).toHaveCount(0);
   expect(
     await page.evaluate(() => {

@@ -6,10 +6,9 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { NotificationPreferencesSection } from '@/components/settings/notification-preferences-section';
 import { BranchDiscountSettingsSection } from '@/components/settings/branch-discount-settings-section';
 import { ManualDiscountTypesSection } from '@/components/settings/manual-discount-types-section';
-import { WorkHoursOverviewSection } from '@/components/settings/work-hours-overview-section';
 import { WriteGateSettingsSection } from '@/components/settings/write-gate-settings-section';
 
-const TABS = ['notifications', 'discounts', 'work-hours', 'write-gate'] as const;
+const TABS = ['notifications', 'discounts', 'write-gate'] as const;
 type TabValue = (typeof TABS)[number];
 const DEFAULT_TAB: TabValue = 'notifications';
 
@@ -35,14 +34,15 @@ function SettingsPageContent() {
     <div className="app-section app-section-gap">
       <div>
         <h1 className="text-xl font-semibold">System Settings</h1>
-        <p className="text-muted-foreground text-sm">Notification, discount, and work hours configuration.</p>
+        <p className="text-muted-foreground text-sm">
+          Notifications, discounts and write gate configuration.
+        </p>
       </div>
 
       <Tabs value={activeTab} onValueChange={handleTabChange}>
         <TabsList>
           <TabsTrigger value="notifications">Notifications</TabsTrigger>
           <TabsTrigger value="discounts">Discounts</TabsTrigger>
-          <TabsTrigger value="work-hours">Work Hours</TabsTrigger>
           <TabsTrigger value="write-gate">Write Gate</TabsTrigger>
         </TabsList>
 
@@ -55,11 +55,6 @@ function SettingsPageContent() {
           <ManualDiscountTypesSection />
           {/* POS-PERF-P63 — VAT retired: no statutory rate editors; only the per-branch discount decision remains. */}
           <BranchDiscountSettingsSection />
-        </TabsContent>
-
-        {/* POS-PERF-P40 — read-only here; supervisors edit per branch in their console. */}
-        <TabsContent value="work-hours">
-          <WorkHoursOverviewSection />
         </TabsContent>
 
         <TabsContent value="write-gate">

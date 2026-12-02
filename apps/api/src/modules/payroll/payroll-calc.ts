@@ -4,13 +4,22 @@ import type {
   PayrollBreakDetail,
   PayrollBreakTreatment,
   PayrollEmployeeResult,
+  PayrollDayResult,
+  PayrollNightPolicy,
+  PayrollRestDayPolicy,
   PayrollIssue,
   PayrollRateLine,
   PayrollSegmentDetail,
   PayrollShiftDetail,
   PayrollTotals,
 } from '@potato-corner/shared';
-import { centavoMs, centavoMsToCentavos, decimalToCentavos, formatCentavos, msToMinutesText } from './payroll-money.js';
+import {
+  centavoMs,
+  centavoMsToCentavos,
+  decimalToCentavos,
+  formatCentavos,
+  msToMinutesText,
+} from './payroll-money.js';
 import { addDays, businessDateKey, businessTime, startOfBusinessDate } from './payroll-time.js';
 
 /**
@@ -44,6 +53,8 @@ export interface CalcRecord {
   originalRecordId: string | null;
   correctedByName: string | null;
   correctionReason: string | null;
+  updatedAt?: Date;
+  createdAt?: Date;
 }
 
 /** Another attendance record of the same employee (any branch) — used only to detect overlaps. */
@@ -68,6 +79,7 @@ export interface CalcRate {
   employeeId: string;
   effectiveFrom: string;
   hourlyRate: string;
+  overtimeRate?: string | null;
 }
 
 export interface CalcAdjustment extends PayrollAdjustmentView {
@@ -79,6 +91,9 @@ export interface CalcResolution {
   note: string;
   byName: string;
   at: Date;
+  decision?: string | null;
+  sourceFingerprint?: string | null;
+  approvedMs?: number | null;
 }
 
 export interface CalcInput {
@@ -86,6 +101,13 @@ export interface CalcInput {
   periodStart: string;
   periodEnd: string;
   regularShiftMinutes: number;
+  workflow?: {
+    defaultOvertimeRate: string | null;
+    night: PayrollNightPolicy | null;
+    rest: PayrollRestDayPolicy | null;
+    restDates: Set<string> | null;
+    pendingRestDates?: Set<string>;
+  };
   records: CalcRecord[];
   otherRecords: CalcOtherRecord[];
   employees: Map<string, CalcEmployee>;
@@ -107,9 +129,6 @@ export interface CalcResult {
   attendanceRecordIds: Array<{ id: string; employeeId: string }>;
   fingerprint: string;
 }
-
-const NIGHT_START_HOUR = 22;
-const NIGHT_END_HOUR = 6;
 
 interface Interval {
   start: number;
@@ -134,7 +153,10 @@ function subtractIntervals(whole: Interval, cut: Interval[]): Interval[] {
 }
 
 /** Split intervals at business-date (local midnight) boundaries; each piece carries its business date. */
-function splitByBusinessDate(pieces: Interval[], timeZone: string): Array<Interval & { date: string }> {
+function splitByBusinessDate(
+  pieces: Interval[],
+  timeZone: string,
+): Array<Interval & { date: string }> {
   const out: Array<Interval & { date: string }> = [];
   for (const piece of pieces) {
     let cursor = piece.start;
@@ -149,14 +171,26 @@ function splitByBusinessDate(pieces: Interval[], timeZone: string): Array<Interv
   return out;
 }
 
-function nightOverlapMs(pieces: Interval[], timeZone: string): number {
+function nightOverlapMs(
+  pieces: Interval[],
+  timeZone: string,
+  startClock = '22:00',
+  endClock = '06:00',
+): number {
   let total = 0;
   for (const piece of pieces) {
     const firstDate = addDays(businessDateKey(new Date(piece.start), timeZone), -1);
     const lastDate = businessDateKey(new Date(piece.end), timeZone);
     for (let date = firstDate; date <= lastDate; date = addDays(date, 1)) {
-      const nightStart = businessTime(date, NIGHT_START_HOUR, timeZone).getTime();
-      const nightEnd = businessTime(addDays(date, 1), NIGHT_END_HOUR, timeZone).getTime();
+      const [startHour, startMinute] = startClock.split(':').map(Number);
+      const [endHour, endMinute] = endClock.split(':').map(Number);
+      const nightStart = businessTime(date, startHour!, timeZone, startMinute!).getTime();
+      const nightEnd = businessTime(
+        addDays(date, startClock > endClock ? 1 : 0),
+        endHour!,
+        timeZone,
+        endMinute!,
+      ).getTime();
       total += Math.max(0, Math.min(piece.end, nightEnd) - Math.max(piece.start, nightStart));
     }
   }
@@ -191,7 +225,9 @@ function sortKey(value: unknown): unknown {
 }
 
 export function fingerprintOf(payload: unknown): string {
-  return createHash('sha256').update(JSON.stringify(sortKey(payload))).digest('hex');
+  return createHash('sha256')
+    .update(JSON.stringify(sortKey(payload)))
+    .digest('hex');
 }
 
 interface ShiftOutcome {
@@ -205,10 +241,27 @@ export function calculatePayroll(input: CalcInput): CalcResult {
   const resolutionByKey = new Map(input.resolutions.map((r) => [r.issueKey, r]));
   const addIssue = (issue: Omit<PayrollIssue, 'resolution'>): void => {
     if (issues.some((existing) => existing.key === issue.key)) return;
-    const resolution = issue.severity === 'special_pay' ? resolutionByKey.get(issue.key) : undefined;
+    const candidate =
+      issue.severity === 'special_pay' || issue.source_fingerprint
+        ? resolutionByKey.get(issue.key)
+        : undefined;
+    const resolution =
+      issue.source_fingerprint && candidate?.sourceFingerprint !== issue.source_fingerprint
+        ? undefined
+        : candidate;
     issues.push({
       ...issue,
-      resolution: resolution ? { note: resolution.note, by: resolution.byName, at: resolution.at.toISOString() } : null,
+      ...(issue.source_fingerprint
+        ? {
+            decision:
+              resolution?.decision === 'approve' || resolution?.decision === 'reject'
+                ? resolution.decision
+                : null,
+          }
+        : {}),
+      resolution: resolution
+        ? { note: resolution.note, by: resolution.byName, at: resolution.at.toISOString() }
+        : null,
     });
   };
 
@@ -218,7 +271,8 @@ export function calculatePayroll(input: CalcInput): CalcResult {
       key: 'policy_missing',
       code: 'POLICY_MISSING',
       severity: 'blocking',
-      message: 'This branch has no payroll policy yet. Set the timezone, pay period and break treatment in Pay settings.',
+      message:
+        'This branch has no payroll policy yet. Set the timezone, pay period and break treatment in Pay settings.',
       employee_id: null,
       attendance_record_id: null,
       business_date: null,
@@ -230,7 +284,24 @@ export function calculatePayroll(input: CalcInput): CalcResult {
       key: 'period_policy_mismatch',
       code: 'PERIOD_POLICY_MISMATCH',
       severity: 'blocking',
-      message: 'The pay-period settings changed after this draft was created; this period no longer matches them. Discard this draft and generate one for a current period.',
+      message:
+        'The pay-period settings changed after this draft was created; this period no longer matches them. Discard this draft and generate one for a current period.',
+      employee_id: null,
+      attendance_record_id: null,
+      business_date: null,
+    });
+  }
+
+  if (
+    input.workflow &&
+    (!input.workflow.restDates || !input.workflow.rest || !input.workflow.night)
+  ) {
+    addIssue({
+      key: 'employee_policy_missing',
+      code: 'EMPLOYEE_POLICY_MISSING',
+      severity: 'blocking',
+      message:
+        'Configure the effective rest schedule, rest-day pay and night differential before finalizing.',
       employee_id: null,
       attendance_record_id: null,
       business_date: null,
@@ -265,8 +336,18 @@ export function calculatePayroll(input: CalcInput): CalcResult {
   }
   // Adjustments can only exist for employees in the run; keep them visible even if attendance later vanished.
   for (const adjustment of input.adjustments) {
-    if (!byEmployee.has(adjustment.employee_id) && input.employees.get(adjustment.employee_id)?.role === 'staff') {
+    if (
+      !byEmployee.has(adjustment.employee_id) &&
+      input.employees.get(adjustment.employee_id)?.role === 'staff'
+    ) {
       byEmployee.set(adjustment.employee_id, []);
+    }
+  }
+
+  if (input.workflow) {
+    for (const employee of input.employees.values()) {
+      if (employee.role === 'staff' && !byEmployee.has(employee.id))
+        byEmployee.set(employee.id, []);
     }
   }
 
@@ -276,6 +357,7 @@ export function calculatePayroll(input: CalcInput): CalcResult {
   let totalEarn = 0n;
   let totalDed = 0n;
   let totalMs = 0;
+  let totalPremiums = 0n;
 
   const employeeIds = [...byEmployee.keys()].sort((a, b) => {
     const na = input.employees.get(a)?.name ?? a;
@@ -285,10 +367,15 @@ export function calculatePayroll(input: CalcInput): CalcResult {
 
   for (const employeeId of employeeIds) {
     const employee = input.employees.get(employeeId);
-    const records = (byEmployee.get(employeeId) ?? []).slice().sort((a, b) => a.clockIn.getTime() - b.clockIn.getTime());
+    const records = (byEmployee.get(employeeId) ?? [])
+      .slice()
+      .sort((a, b) => a.clockIn.getTime() - b.clockIn.getTime());
     const shifts: ShiftOutcome[] = [];
     const employeeIssueKeys: string[] = [];
-    const pushIssue = (issue: Omit<PayrollIssue, 'resolution'>, shift?: PayrollShiftDetail): void => {
+    const pushIssue = (
+      issue: Omit<PayrollIssue, 'resolution'>,
+      shift?: PayrollShiftDetail,
+    ): void => {
       addIssue(issue);
       if (!employeeIssueKeys.includes(issue.key)) employeeIssueKeys.push(issue.key);
       if (shift && !shift.issue_codes.includes(issue.code)) shift.issue_codes.push(issue.code);
@@ -298,20 +385,38 @@ export function calculatePayroll(input: CalcInput): CalcResult {
       const clockIn = record.clockIn.getTime();
       const clockOut = record.clockOut?.getTime() ?? null;
       const businessDate = businessDateKey(record.clockIn, timeZone);
-      const base = { employee_id: employeeId, attendance_record_id: record.id, business_date: businessDate };
+      const base = {
+        employee_id: employeeId,
+        attendance_record_id: record.id,
+        business_date: businessDate,
+      };
       const detail: PayrollShiftDetail = {
         attendance_record_id: record.id,
         business_date: businessDate,
         clock_in: record.clockIn.toISOString(),
         clock_out: record.clockOut?.toISOString() ?? null,
         span_ms: clockOut !== null ? Math.max(0, clockOut - clockIn) : 0,
-        break_source: record.breaks.length > 0 ? 'intervals' : record.breakMinutes > 0 ? 'legacy_total' : 'none',
+        break_source:
+          record.breaks.length > 0
+            ? 'intervals'
+            : record.breakMinutes > 0
+              ? 'legacy_total'
+              : 'none',
         breaks: [],
         break_ms: 0,
         unpaid_break_ms: 0,
         payable_ms: 0,
         segments: [],
-        corrected: record.originalRecordId ? { by: record.correctedByName, reason: record.correctionReason } : null,
+        ...(input.workflow && record.updatedAt
+          ? { source_version: record.updatedAt.toISOString() }
+          : {}),
+        corrected: record.originalRecordId
+          ? {
+              by: record.correctedByName,
+              reason: record.correctionReason,
+              ...(input.workflow && record.createdAt ? { at: record.createdAt.toISOString() } : {}),
+            }
+          : null,
         note: null,
         issue_codes: [],
       };
@@ -331,14 +436,22 @@ export function calculatePayroll(input: CalcInput): CalcResult {
         );
       }
 
-      if (employee && !employee.assignments.some((a) => a.assignedAt.getTime() <= clockIn && (a.removedAt === null || a.removedAt.getTime() > clockIn))) {
+      if (
+        employee &&
+        !employee.assignments.some(
+          (a) =>
+            a.assignedAt.getTime() <= clockIn &&
+            (a.removedAt === null || a.removedAt.getTime() > clockIn),
+        )
+      ) {
         pushIssue(
           {
             ...base,
             key: `assignment:${record.id}`,
             code: 'ASSIGNMENT_NOT_COVERING',
             severity: 'warning',
-            message: 'No recorded branch assignment covers this shift. The shift was recorded at this branch, so it is included; confirm it belongs here.',
+            message:
+              'No recorded branch assignment covers this shift. The shift was recorded at this branch, so it is included; confirm it belongs here.',
           },
           detail,
         );
@@ -358,7 +471,8 @@ export function calculatePayroll(input: CalcInput): CalcResult {
             key: `overlap:${record.id}`,
             code: 'OVERLAPPING_ATTENDANCE',
             severity: 'blocking',
-            message: 'This shift overlaps another attendance record of the same employee. Correct the attendance before finalizing.',
+            message:
+              'This shift overlaps another attendance record of the same employee. Correct the attendance before finalizing.',
           },
           detail,
         );
@@ -366,14 +480,27 @@ export function calculatePayroll(input: CalcInput): CalcResult {
 
       if (clockOut === null) {
         pushIssue(
-          { ...base, key: `open:${record.id}`, code: 'OPEN_ATTENDANCE', severity: 'blocking', message: 'Still clocked in — no clock-out recorded. Nothing is paid for this shift until it is closed.' },
+          {
+            ...base,
+            key: `open:${record.id}`,
+            code: 'OPEN_ATTENDANCE',
+            severity: 'blocking',
+            message:
+              'Still clocked in — no clock-out recorded. Nothing is paid for this shift until it is closed.',
+          },
           detail,
         );
         continue;
       }
-      if (clockOut < clockIn) {
+      if (clockOut < clockIn || (input.workflow && clockOut === clockIn)) {
         pushIssue(
-          { ...base, key: `invalid:${record.id}`, code: 'INVALID_INTERVAL', severity: 'blocking', message: 'Clock-out is before clock-in.' },
+          {
+            ...base,
+            key: `invalid:${record.id}`,
+            code: 'INVALID_INTERVAL',
+            severity: 'blocking',
+            message: 'Clock-out is before clock-in.',
+          },
           detail,
         );
         continue;
@@ -387,7 +514,9 @@ export function calculatePayroll(input: CalcInput): CalcResult {
 
       if (record.breaks.length > 0) {
         // P51 intervals are authoritative; break_minutes is ignored for this record.
-        const sorted = record.breaks.slice().sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
+        const sorted = record.breaks
+          .slice()
+          .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
         let invalid = false;
         let previousEnd = Number.NEGATIVE_INFINITY;
         const unpaid: Interval[] = [];
@@ -395,17 +524,51 @@ export function calculatePayroll(input: CalcInput): CalcResult {
           const start = b.startedAt.getTime();
           const end = b.endedAt?.getTime() ?? null;
           if (end === null) {
-            pushIssue({ ...base, key: `open_break:${b.id}`, code: 'OPEN_BREAK', severity: 'blocking', message: 'A break on this shift was never ended.' }, detail);
+            pushIssue(
+              {
+                ...base,
+                key: `open_break:${b.id}`,
+                code: 'OPEN_BREAK',
+                severity: 'blocking',
+                message: 'A break on this shift was never ended.',
+              },
+              detail,
+            );
             invalid = true;
-            detail.breaks.push({ started_at: iso(start), ended_at: null, minutes: '0.00', paid_minutes: '0.00', unpaid_minutes: '0.00', source: 'interval' });
+            detail.breaks.push({
+              started_at: iso(start),
+              ended_at: null,
+              minutes: '0.00',
+              paid_minutes: '0.00',
+              unpaid_minutes: '0.00',
+              source: 'interval',
+            });
             continue;
           }
-          if (start < clockIn || end > clockOut) {
-            pushIssue({ ...base, key: `break_outside:${b.id}`, code: 'INVALID_INTERVAL', severity: 'blocking', message: 'A recorded break lies outside the shift.' }, detail);
+          if (start < clockIn || end > clockOut || end < start) {
+            pushIssue(
+              {
+                ...base,
+                key: `break_outside:${b.id}`,
+                code: 'INVALID_INTERVAL',
+                severity: 'blocking',
+                message: 'A recorded break lies outside the shift.',
+              },
+              detail,
+            );
             invalid = true;
           }
           if (start < previousEnd) {
-            pushIssue({ ...base, key: `break_overlap:${b.id}`, code: 'INVALID_INTERVAL', severity: 'blocking', message: 'Two recorded breaks overlap.' }, detail);
+            pushIssue(
+              {
+                ...base,
+                key: `break_overlap:${b.id}`,
+                code: 'INVALID_INTERVAL',
+                severity: 'blocking',
+                message: 'Two recorded breaks overlap.',
+              },
+              detail,
+            );
             invalid = true;
           }
           previousEnd = Math.max(previousEnd, end);
@@ -434,7 +597,16 @@ export function calculatePayroll(input: CalcInput): CalcResult {
         // Legacy fallback: an unpositioned total (pre-P51 records, corrections).
         const breakMs = record.breakMinutes * 60_000;
         if (breakMs > clockOut - clockIn) {
-          pushIssue({ ...base, key: `legacy_break_exceeds:${record.id}`, code: 'INVALID_INTERVAL', severity: 'blocking', message: 'Recorded break minutes are longer than the shift.' }, detail);
+          pushIssue(
+            {
+              ...base,
+              key: `legacy_break_exceeds:${record.id}`,
+              code: 'INVALID_INTERVAL',
+              severity: 'blocking',
+              message: 'Recorded break minutes are longer than the shift.',
+            },
+            detail,
+          );
           continue;
         }
         const paidPart = Math.min(breakMs, allowance);
@@ -510,14 +682,15 @@ export function calculatePayroll(input: CalcInput): CalcResult {
       detail.payable_ms = segments.reduce((sum, s) => sum + s.payable_ms, 0);
       outcome.payablePieces = payable;
 
-      if (nightOverlapMs(payable, timeZone) > 0) {
+      if (!input.workflow && nightOverlapMs(payable, timeZone) > 0) {
         pushIssue(
           {
             ...base,
             key: `night:${record.id}`,
             code: 'NIGHT_HOURS',
             severity: 'special_pay',
-            message: 'Payable time between 22:00 and 06:00. Night-shift differential is not calculated — record how it is handled.',
+            message:
+              'Payable time between 22:00 and 06:00. Night-shift differential is not calculated — record how it is handled.',
           },
           detail,
         );
@@ -526,9 +699,13 @@ export function calculatePayroll(input: CalcInput): CalcResult {
 
     // Possible overtime: payable time per business date (of clock-in) above the branch's regular hours.
     const perDate = new Map<string, number>();
-    for (const shift of shifts) perDate.set(shift.detail.business_date, (perDate.get(shift.detail.business_date) ?? 0) + shift.detail.payable_ms);
+    for (const shift of shifts)
+      perDate.set(
+        shift.detail.business_date,
+        (perDate.get(shift.detail.business_date) ?? 0) + shift.detail.payable_ms,
+      );
     for (const [date, ms] of perDate) {
-      if (ms > input.regularShiftMinutes * 60_000) {
+      if (!input.workflow && ms > input.regularShiftMinutes * 60_000) {
         const key = `overtime:${employeeId}:${date}`;
         addIssue({
           key,
@@ -543,42 +720,247 @@ export function calculatePayroll(input: CalcInput): CalcResult {
       }
     }
 
-    // Exact pay per rate, rounded once per (employee, rate).
     const byRate = new Map<string, { rate: CalcRate; ms: number; exact: bigint }>();
+    const overtimeByRate = new Map<string, { rate: CalcRate; ms: number; exact: bigint }>();
+    const days = new Map<string, PayrollDayResult>();
+    const remainingOvertime = new Map<string, number>();
+    let restExact = 0n;
+    let nightExact = 0n;
+    const workflow = input.workflow;
+    for (const [date, payableMs] of perDate) {
+      if (!workflow) break;
+      const dayShifts = shifts.filter((shift) => shift.detail.business_date === date);
+      const regularMs = Math.min(payableMs, input.regularShiftMinutes * 60_000);
+      const overtimeMs = payableMs - regularMs;
+      const restDay = workflow.restDates?.has(date) ?? false;
+      const sourceFingerprint = fingerprintOf({
+        shifts: dayShifts.map((shift) => shift.detail),
+        restDay,
+        regularMs,
+        overtimeMs,
+        policy,
+        night: workflow.night,
+        rest: workflow.rest,
+        overtimeRate: workflow.defaultOvertimeRate,
+        rates: dayShifts.flatMap((shift) => shift.segments.map((segment) => segment.rate)),
+      });
+      const overtimeKey = `overtime:${employeeId}:${date}`;
+      const restKey = `rest:${employeeId}:${date}`;
+      const overtime = resolutionByKey.get(overtimeKey);
+      const rest = resolutionByKey.get(restKey);
+      const decision = overtime?.sourceFingerprint === sourceFingerprint ? overtime.decision : null;
+      const approved = decision === 'approve' ? (overtime?.approvedMs ?? overtimeMs) : 0;
+      const issueBase = {
+        employee_id: employeeId,
+        attendance_record_id: null,
+        business_date: date,
+        source_fingerprint: sourceFingerprint,
+      };
+      if (overtimeMs > 0) {
+        pushIssue({
+          ...issueBase,
+          key: overtimeKey,
+          code: 'OVERTIME_REVIEW',
+          severity: 'special_pay',
+          message:
+            'Review computed overtime and approve the payable duration or record a rejection.',
+        });
+      }
+      if (restDay && dayShifts.some((shift) => shift.detail.span_ms > shift.detail.break_ms)) {
+        pushIssue({
+          ...issueBase,
+          key: restKey,
+          code: 'REST_DAY_WORK',
+          severity:
+            rest?.sourceFingerprint === sourceFingerprint && rest.decision === 'reject'
+              ? 'blocking'
+              : 'special_pay',
+          message: 'Worked on Rest Day — Needs review',
+        });
+      }
+      const workedMs = dayShifts.reduce(
+        (sum, shift) => sum + Math.max(0, shift.detail.span_ms - shift.detail.break_ms),
+        0,
+      );
+      if (workflow.pendingRestDates?.has(date)) {
+        pushIssue({
+          ...issueBase,
+          key: `rest_request:${employeeId}:${date}`,
+          code: 'REST_REQUEST_PENDING',
+          severity: 'blocking',
+          message: 'Resolve the pending rest-day change before finalizing this cutoff.',
+        });
+      }
+      days.set(date, {
+        date,
+        worked_ms: workedMs,
+        regular_ms: regularMs,
+        overtime_ms: overtimeMs,
+        approved_overtime_ms: approved,
+        overtime_status:
+          overtimeMs === 0
+            ? null
+            : decision === 'approve' || decision === 'reject'
+              ? decision
+              : 'pending',
+        rest_day: restDay,
+      });
+      remainingOvertime.set(date, approved);
+    }
+
+    for (const date of workflow?.pendingRestDates ?? []) {
+      if (days.has(date)) continue;
+      pushIssue({
+        key: `rest_request:${employeeId}:${date}`,
+        code: 'REST_REQUEST_PENDING',
+        severity: 'blocking',
+        message: 'Resolve the pending rest-day change before finalizing this cutoff.',
+        employee_id: employeeId,
+        attendance_record_id: null,
+        business_date: date,
+      });
+    }
+    const remainingRegular = new Map([...days].map(([date, day]) => [date, day.regular_ms]));
     for (const shift of shifts) {
-      for (const segment of shift.segments) {
-        if (!segment.rate || segment.ms <= 0) continue;
-        const entry = byRate.get(segment.rate.id) ?? { rate: segment.rate, ms: 0, exact: 0n };
-        entry.ms += segment.ms;
-        entry.exact += centavoMs(decimalToCentavos(segment.rate.hourlyRate), segment.ms);
-        byRate.set(segment.rate.id, entry);
+      const date = shift.detail.business_date;
+      const day = days.get(date);
+      const restDecision = resolutionByKey.get(`rest:${employeeId}:${date}`);
+      const restIssue = issues.find((issue) => issue.key === `rest:${employeeId}:${date}`);
+      const restApproved =
+        restIssue?.decision === 'approve' &&
+        restDecision?.sourceFingerprint === restIssue.source_fingerprint;
+      if (
+        workflow?.night?.enabled &&
+        nightOverlapMs(shift.payablePieces, timeZone, workflow.night.start, workflow.night.end) >
+          0 &&
+        shift.detail.break_source === 'legacy_total' &&
+        shift.detail.unpaid_break_ms > 0
+      ) {
+        pushIssue({
+          key: `night_break:${shift.detail.attendance_record_id}`,
+          code: 'NIGHT_BREAK_INTERVAL_REQUIRED',
+          severity: 'blocking',
+          message: 'A night differential requires exact unpaid break intervals for this shift.',
+          employee_id: employeeId,
+          attendance_record_id: shift.detail.attendance_record_id,
+          business_date: date,
+        });
+      }
+      for (const segment of shift.detail.segments) {
+        if (segment.payable_ms <= 0) continue;
+        const rate = rateFor(input.rates, employeeId, segment.business_date);
+        const regularMs = day
+          ? Math.min(segment.payable_ms, remainingRegular.get(date) ?? 0)
+          : segment.payable_ms;
+        const overtimeMs = Math.min(
+          segment.payable_ms - regularMs,
+          remainingOvertime.get(date) ?? 0,
+        );
+        remainingRegular.set(date, (remainingRegular.get(date) ?? 0) - regularMs);
+        remainingOvertime.set(date, (remainingOvertime.get(date) ?? 0) - overtimeMs);
+        if (!rate) continue;
+        const overtimeRate = rate.overtimeRate ?? workflow?.defaultOvertimeRate;
+        if (day && segment.payable_ms > regularMs && !overtimeRate) {
+          pushIssue({
+            key: `overtime_rate:${employeeId}:${segment.business_date}`,
+            code: 'OVERTIME_RATE_MISSING',
+            severity: 'blocking',
+            message: `Set an explicit overtime rate for ${segment.business_date} or a branch overtime rate.`,
+            employee_id: employeeId,
+            attendance_record_id: null,
+            business_date: segment.business_date,
+          });
+        }
+        let cursor = segment.end ? Date.parse(segment.end) - segment.payable_ms : 0;
+        for (const [ms, appliedRate, ledger, premiumPercent] of [
+          [regularMs, rate.hourlyRate, byRate, workflow?.rest?.regular_percent],
+          [overtimeMs, overtimeRate, overtimeByRate, workflow?.rest?.overtime_percent],
+        ] as const) {
+          if (ms <= 0 || !appliedRate) continue;
+          const appliedCentavos = decimalToCentavos(appliedRate);
+          const key = `${rate.id}:${appliedRate}`;
+          const entry = ledger.get(key) ?? {
+            rate: { ...rate, hourlyRate: appliedRate },
+            ms: 0,
+            exact: 0n,
+          };
+          entry.ms += ms;
+          entry.exact += centavoMs(appliedCentavos, ms);
+          ledger.set(key, entry);
+          const restBasisPoints =
+            restApproved && premiumPercent ? decimalToCentavos(premiumPercent) : 0n;
+          restExact += centavoMs(appliedCentavos, ms) * restBasisPoints;
+          if (workflow?.night?.enabled) {
+            const night = workflow.night;
+            const nightMs = nightOverlapMs(
+              [{ start: cursor, end: cursor + ms }],
+              timeZone,
+              night.start,
+              night.end,
+            );
+            const base =
+              night.basis === 'regular_rate' ? decimalToCentavos(rate.hourlyRate) : appliedCentavos;
+            const restMultiplier = workflow.rest?.night_includes_rest_premium
+              ? restBasisPoints
+              : 0n;
+            nightExact +=
+              centavoMs(base, nightMs) *
+              decimalToCentavos(night.percent) *
+              (10_000n + restMultiplier);
+          }
+          cursor += ms;
+        }
       }
     }
-    const rateLines: PayrollRateLine[] = [...byRate.values()]
-      .sort((a, b) => a.rate.effectiveFrom.localeCompare(b.rate.effectiveFrom) || a.rate.id.localeCompare(b.rate.id))
-      .map((entry) => ({
-        hourly_rate: entry.rate.hourlyRate,
-        rate_id: entry.rate.id,
-        effective_from: entry.rate.effectiveFrom,
-        payable_ms: entry.ms,
-        amount: formatCentavos(centavoMsToCentavos(entry.exact)),
-      }));
+    // Half-up rounding once per hourly rate and once per premium component.
+    const rateLinesFor = (ledger: typeof byRate): PayrollRateLine[] =>
+      [...ledger.values()]
+        .sort(
+          (a, b) =>
+            a.rate.effectiveFrom.localeCompare(b.rate.effectiveFrom) ||
+            a.rate.id.localeCompare(b.rate.id),
+        )
+        .map(({ rate, ms, exact }) => ({
+          hourly_rate: rate.hourlyRate,
+          rate_id: rate.id,
+          effective_from: rate.effectiveFrom,
+          payable_ms: ms,
+          amount: formatCentavos(centavoMsToCentavos(exact)),
+        }));
+    const rateLines = rateLinesFor(byRate);
+    const overtimeLines = rateLinesFor(overtimeByRate);
     const basic = rateLines.reduce((sum, line) => sum + decimalToCentavos(line.amount), 0n);
+    const overtimePay = overtimeLines.reduce(
+      (sum, line) => sum + decimalToCentavos(line.amount),
+      0n,
+    );
+    const roundPremium = (numerator: bigint, scale: bigint) => {
+      const denominator = 3_600_000n * scale;
+      return (numerator + denominator / 2n) / denominator;
+    };
+    const restPay = roundPremium(restExact, 10_000n);
+    const nightPay = roundPremium(nightExact, 100_000_000n);
+    const premiums = overtimePay + restPay + nightPay;
+    totalPremiums += premiums;
 
     const adjustments = input.adjustments
       .filter((a) => a.employee_id === employeeId)
       .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
     const live = adjustments.filter((a) => a.voided_at === null);
-    const earn = live.filter((a) => a.kind === 'earning').reduce((sum, a) => sum + decimalToCentavos(a.amount), 0n);
-    const ded = live.filter((a) => a.kind === 'deduction').reduce((sum, a) => sum + decimalToCentavos(a.amount), 0n);
-    const total = basic + earn - ded;
+    const earn = live
+      .filter((a) => a.kind === 'earning')
+      .reduce((sum, a) => sum + decimalToCentavos(a.amount), 0n);
+    const ded = live
+      .filter((a) => a.kind === 'deduction')
+      .reduce((sum, a) => sum + decimalToCentavos(a.amount), 0n);
+    const total = basic + premiums + earn - ded;
     if (total < 0n) {
       const key = `negative_total:${employeeId}`;
       addIssue({
         key,
         code: 'NEGATIVE_TOTAL',
         severity: 'blocking',
-        message: 'Deductions exceed this employee\'s pay for the period. Review the deductions.',
+        message: "Deductions exceed this employee's pay for the period. Review the deductions.",
         employee_id: employeeId,
         attendance_record_id: null,
         business_date: null,
@@ -592,6 +974,28 @@ export function calculatePayroll(input: CalcInput): CalcResult {
     totalDed += ded;
     totalMs += payableMs;
     employeeResults.push({
+      ...(workflow
+        ? {
+            days: [
+              ...days.values(),
+              ...[...(workflow.restDates ?? [])]
+                .filter((date) => !days.has(date))
+                .map((date): PayrollDayResult => ({
+                  date,
+                  worked_ms: 0,
+                  regular_ms: 0,
+                  overtime_ms: 0,
+                  approved_overtime_ms: 0,
+                  overtime_status: null,
+                  rest_day: true,
+                })),
+            ],
+            overtime_lines: overtimeLines,
+            overtime_pay: formatCentavos(overtimePay),
+            rest_day_pay: formatCentavos(restPay),
+            night_pay: formatCentavos(nightPay),
+          }
+        : {}),
       employee_id: employeeId,
       name: employee?.name ?? 'Unknown employee',
       employee_code: employee?.employeeCode ?? null,
@@ -608,7 +1012,11 @@ export function calculatePayroll(input: CalcInput): CalcResult {
     });
   }
 
-  if (policy && employeeResults.length === 0) {
+  const emptyWorkflow =
+    input.workflow &&
+    staffRecords.length === 0 &&
+    input.adjustments.every((adjustment) => adjustment.voided_at !== null);
+  if (policy && (employeeResults.length === 0 || emptyWorkflow)) {
     addIssue({
       key: 'no_attendance',
       code: 'NO_ATTENDANCE',
@@ -620,12 +1028,14 @@ export function calculatePayroll(input: CalcInput): CalcResult {
     });
   }
 
-  const blockingCount = issues.filter((i) => i.severity === 'blocking' || (i.severity === 'special_pay' && i.resolution === null)).length;
+  const blockingCount = issues.filter(
+    (i) => i.severity === 'blocking' || (i.severity === 'special_pay' && i.resolution === null),
+  ).length;
   const totals: PayrollTotals = {
     basic_pay: formatCentavos(totalBasic),
     earnings_adjustments: formatCentavos(totalEarn),
     deductions: formatCentavos(totalDed),
-    calculated_total: formatCentavos(totalBasic + totalEarn - totalDed),
+    calculated_total: formatCentavos(totalBasic + totalPremiums + totalEarn - totalDed),
     payable_ms: totalMs,
   };
 
@@ -633,6 +1043,13 @@ export function calculatePayroll(input: CalcInput): CalcResult {
     policy,
     period: [input.periodStart, input.periodEnd],
     regularShiftMinutes: input.regularShiftMinutes,
+    workflow: input.workflow
+      ? {
+          ...input.workflow,
+          restDates: [...(input.workflow.restDates ?? [])].sort(),
+          pendingRestDates: [...(input.workflow.pendingRestDates ?? [])].sort(),
+        }
+      : undefined,
     employees: employeeResults,
     issues,
     totals,
@@ -651,6 +1068,13 @@ export function calculatePayroll(input: CalcInput): CalcResult {
 }
 
 /** Business-date window [start, end) of a period as UTC instants (records are selected by clock-in). */
-export function periodWindow(periodStart: string, periodEnd: string, timeZone: string): { from: Date; to: Date } {
-  return { from: startOfBusinessDate(periodStart, timeZone), to: startOfBusinessDate(addDays(periodEnd, 1), timeZone) };
+export function periodWindow(
+  periodStart: string,
+  periodEnd: string,
+  timeZone: string,
+): { from: Date; to: Date } {
+  return {
+    from: startOfBusinessDate(periodStart, timeZone),
+    to: startOfBusinessDate(addDays(periodEnd, 1), timeZone),
+  };
 }

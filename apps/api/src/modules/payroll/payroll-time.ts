@@ -47,8 +47,16 @@ interface ZonedParts {
 
 function zonedParts(instant: Date, timeZone: string): ZonedParts {
   const parts = formatterFor(timeZone).formatToParts(instant);
-  const get = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find((p) => p.type === type)?.value ?? '0');
-  return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), second: get('second') };
+  const get = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number(parts.find((p) => p.type === type)?.value ?? '0');
+  return {
+    year: get('year'),
+    month: get('month'),
+    day: get('day'),
+    hour: get('hour'),
+    minute: get('minute'),
+    second: get('second'),
+  };
 }
 
 /** Offset of `timeZone` from UTC at `instant`, in ms (e.g. +8h for Asia/Manila). */
@@ -71,7 +79,11 @@ export function businessDateKey(instant: Date, timeZone: string): string {
 
 /** UTC instant of local midnight starting business date `dateKey` in `timeZone`. */
 export function startOfBusinessDate(dateKey: string, timeZone: string): Date {
-  const [y, m, d] = [Number(dateKey.slice(0, 4)), Number(dateKey.slice(5, 7)), Number(dateKey.slice(8, 10))];
+  const [y, m, d] = [
+    Number(dateKey.slice(0, 4)),
+    Number(dateKey.slice(5, 7)),
+    Number(dateKey.slice(8, 10)),
+  ];
   const utcMidnight = Date.UTC(y, m - 1, d);
   let guess = utcMidnight - offsetMs(new Date(utcMidnight), timeZone);
   // Second pass settles zones whose offset differs between the two instants.
@@ -81,8 +93,14 @@ export function startOfBusinessDate(dateKey: string, timeZone: string): Date {
 }
 
 /** Local wall-clock hour `hour` (0–24) on `dateKey`, as a UTC instant. */
-export function businessTime(dateKey: string, hour: number, timeZone: string): Date {
-  return new Date(startOfBusinessDate(dateKey, timeZone).getTime() + hour * 3_600_000);
+export function businessTime(dateKey: string, hour: number, timeZone: string, minute = 0): Date {
+  const wall = Date.parse(`${dateKey}T00:00:00.000Z`) + (hour * 60 + minute) * 60_000;
+  const offsets = new Set(
+    [wall - 86_400_000, wall, wall + 86_400_000].map((t) => offsetMs(new Date(t), timeZone)),
+  );
+  const candidates = [...offsets].map((offset) => wall - offset).sort((a, b) => a - b);
+  const exact = candidates.find((t) => t + offsetMs(new Date(t), timeZone) === wall);
+  return new Date(exact ?? candidates.at(-1)!);
 }
 
 export function addDays(dateKey: string, days: number): string {

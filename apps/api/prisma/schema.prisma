@@ -458,6 +458,8 @@ model Person {
   discountProofUploads              DiscountProofUpload[]
   payRates                          EmployeePayRate[]
   payrollRunLines                   PayrollRunLine[]
+  employeePayrollRuns               PayrollRun[]
+  payrollRestSchedules              PayrollRestSchedule[]
   payrollAdjustments                PayrollAdjustment[]
 
   @@map("people")
@@ -503,6 +505,8 @@ model BranchRecord {
   payrollPolicies          PayrollPolicy[]
   payRates                 EmployeePayRate[]
   payrollRuns              PayrollRun[]
+  payrollRestSchedules     PayrollRestSchedule[]
+  payrollRestRequests      PayrollRestRequest[]
   // POS-PERF-P68
   deletionOperations       BranchDeletionOperation[]
   closureItems             BranchClosureItem[]
@@ -3628,6 +3632,11 @@ model PayrollPolicy {
   breakTreatment         PayrollBreakTreatment @map("break_treatment")
   paidBreakLimitMinutes  Int?                  @map("paid_break_limit_minutes")
   changeReason           String?               @map("change_reason")
+  effectiveFrom          DateTime?             @map("effective_from") @db.Date
+  regularShiftMinutes    Int?                  @map("regular_shift_minutes")
+  defaultOvertimeRate    Decimal?              @map("default_overtime_rate") @db.Decimal(12, 2)
+  nightPolicy            Json?                 @map("night_policy")
+  restDayPolicy          Json?                 @map("rest_day_policy")
   createdBy              String                @map("created_by")
   createdByName          String                @map("created_by_name")
   createdAt              DateTime              @default(now()) @map("created_at")
@@ -3647,6 +3656,7 @@ model EmployeePayRate {
   branchId      String    @map("branch_id")
   effectiveFrom DateTime  @map("effective_from") @db.Date
   hourlyRate    Decimal   @map("hourly_rate") @db.Decimal(12, 2)
+  overtimeRate  Decimal?  @map("overtime_rate") @db.Decimal(12, 2)
   reason        String
   createdBy     String    @map("created_by")
   createdByName String    @map("created_by_name")
@@ -3670,6 +3680,8 @@ model EmployeePayRate {
 model PayrollRun {
   id             String           @id @default(uuid())
   branchId       String           @map("branch_id")
+  employeeId     String?          @map("employee_id")
+  branchNameSnapshot String?      @map("branch_name_snapshot")
   periodStart    DateTime         @map("period_start") @db.Date
   periodEnd      DateTime         @map("period_end") @db.Date
   status         PayrollRunStatus @default(draft)
@@ -3704,6 +3716,7 @@ model PayrollRun {
   paidReference  String?   @map("paid_reference")
 
   branch      BranchRecord             @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  employee    Person?                 @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   revisionOf  PayrollRun?              @relation("PayrollRunRevision", fields: [revisionOfId], references: [id], onDelete: Restrict)
   revisions   PayrollRun[]             @relation("PayrollRunRevision")
   lines       PayrollRunLine[]
@@ -3773,6 +3786,9 @@ model PayrollIssueResolution {
   runId         String   @map("run_id")
   issueKey      String   @map("issue_key") @db.VarChar(200)
   note          String
+  decision      String?
+  sourceFingerprint String? @map("source_fingerprint") @db.VarChar(64)
+  approvedMs    BigInt? @map("approved_ms")
   createdBy     String   @map("created_by")
   createdByName String   @map("created_by_name")
   createdAt     DateTime @default(now()) @map("created_at")
@@ -3802,4 +3818,41 @@ model PayrollAttendanceClaim {
   @@index([runId])
   @@index([attendanceRecordId])
   @@map("payroll_attendance_claims")
+}
+
+model PayrollRestSchedule {
+  id            String   @id @default(uuid())
+  branchId      String   @map("branch_id")
+  employeeId    String   @map("employee_id")
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  weekdays      Int[]
+  reason        String
+  createdBy     String   @map("created_by")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  branch   BranchRecord @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  employee Person       @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, employeeId, effectiveFrom])
+  @@map("payroll_rest_schedules")
+}
+
+model PayrollRestRequest {
+  id          String    @id @default(uuid())
+  branchId    String    @map("branch_id")
+  changes     Json
+  firstDate   DateTime @map("first_date") @db.Date
+  lastDate    DateTime @map("last_date") @db.Date
+  reason      String
+  requestedBy String    @map("requested_by")
+  requestedAt DateTime  @default(now()) @map("requested_at")
+  decision    String?
+  decidedBy   String?   @map("decided_by")
+  decidedAt   DateTime? @map("decided_at")
+  decisionReason String? @map("decision_reason")
+
+  branch BranchRecord @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, requestedAt])
+  @@map("payroll_rest_requests")
 }

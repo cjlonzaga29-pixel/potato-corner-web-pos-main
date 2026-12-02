@@ -1,3 +1,5 @@
+import { payrollRepository } from '../payroll/payroll.repository.js';
+import { businessDateKey } from '../payroll/payroll-time.js';
 import {
   type JwtPayload,
   type NotificationPreferences,
@@ -63,10 +65,13 @@ import { assertBranchAccess as sharedAssertBranchAccess } from '../../lib/branch
 
 type ActorContext = JwtPayload;
 
-function toNotificationPreferencesResponse(row: NotificationPreferenceRow): NotificationPreferences {
+function toNotificationPreferencesResponse(
+  row: NotificationPreferenceRow,
+): NotificationPreferences {
   return {
     emailDigestEnabled: row.emailDigestEnabled,
-    emailDigestFrequency: row.emailDigestFrequency as NotificationPreferences['emailDigestFrequency'],
+    emailDigestFrequency:
+      row.emailDigestFrequency as NotificationPreferences['emailDigestFrequency'],
     alertFraud: row.alertFraud,
     alertLowStock: row.alertLowStock,
     alertCashVariance: row.alertCashVariance,
@@ -87,7 +92,9 @@ function toReceiptConfigResponse(row: BranchReceiptConfigRow): ReceiptConfigResp
   };
 }
 
-function toPaymentMethodConfigResponse(row: BranchPaymentMethodConfigRow): PaymentMethodConfigResponse {
+function toPaymentMethodConfigResponse(
+  row: BranchPaymentMethodConfigRow,
+): PaymentMethodConfigResponse {
   return {
     branchId: row.branchId,
     cashEnabled: row.cashEnabled,
@@ -109,13 +116,22 @@ function toPaymentMethodConfigResponse(row: BranchPaymentMethodConfigRow): Payme
  */
 const STATUTORY_DISCOUNT_TYPES: readonly ConfigurableDiscountType[] = ['pwd', 'senior_citizen'];
 
-function assertStatutoryRowsUnchanged(data: UpdateDiscountPolicyInput, before: DiscountPolicy): void {
+function assertStatutoryRowsUnchanged(
+  data: UpdateDiscountPolicyInput,
+  before: DiscountPolicy,
+): void {
   for (const type of STATUTORY_DISCOUNT_TYPES) {
     const incoming = data[type];
     if (!incoming) continue;
     const lawful = type === 'pwd' ? isLawfulPwdRate : isLawfulSeniorRate;
-    const percentageOk = incoming.percentage === undefined || lawful(incoming.percentage) || incoming.percentage === before[type].percentage;
-    const enabledOk = incoming.isEnabled === undefined || incoming.isEnabled || incoming.isEnabled === before[type].isEnabled;
+    const percentageOk =
+      incoming.percentage === undefined ||
+      lawful(incoming.percentage) ||
+      incoming.percentage === before[type].percentage;
+    const enabledOk =
+      incoming.isEnabled === undefined ||
+      incoming.isEnabled ||
+      incoming.isEnabled === before[type].isEnabled;
     if (!percentageOk || !enabledOk) {
       throw new SettingsError(
         'STATUTORY_DISCOUNT_LOCKED',
@@ -157,17 +173,26 @@ function readOverride(value: unknown): BranchDiscountOverride | null {
   if (typeof value !== 'object' || value === null) return null;
   const v = value as Partial<BranchDiscountOverride>;
   const employee =
-    v.employee && typeof v.employee.percentage === 'number' && typeof v.employee.isEnabled === 'boolean'
+    v.employee &&
+    typeof v.employee.percentage === 'number' &&
+    typeof v.employee.isEnabled === 'boolean'
       ? { percentage: v.employee.percentage, isEnabled: v.employee.isEnabled }
       : null;
   // Defensive: a stored PWD rate below the statute is ignored, never applied.
-  const pwdPercentage = typeof v.pwdPercentage === 'number' && isLawfulPwdRate(v.pwdPercentage) ? v.pwdPercentage : null;
+  const pwdPercentage =
+    typeof v.pwdPercentage === 'number' && isLawfulPwdRate(v.pwdPercentage)
+      ? v.pwdPercentage
+      : null;
   return { employee, pwdPercentage, requireDiscountChoice: v.requireDiscountChoice === true };
 }
 
-function readTaxProfile(branchId: string, row: SettingRow | undefined | null): BranchTaxProfileResponse {
+function readTaxProfile(
+  branchId: string,
+  row: SettingRow | undefined | null,
+): BranchTaxProfileResponse {
   const value = (row?.value ?? {}) as { vatRegistration?: unknown; note?: unknown };
-  const status: 'unconfirmed' | 'vat_registered' = value.vatRegistration === 'vat_registered' ? 'vat_registered' : 'unconfirmed';
+  const status: 'unconfirmed' | 'vat_registered' =
+    value.vatRegistration === 'vat_registered' ? 'vat_registered' : 'unconfirmed';
   return {
     branchId,
     vatRegistration: status,
@@ -179,14 +204,27 @@ function readTaxProfile(branchId: string, row: SettingRow | undefined | null): B
 }
 
 function toOrganizationResponse(row: SettingRow | undefined | null): DiscountPolicyResponse {
-  if (!row) return { ...DEFAULT_DISCOUNT_POLICY, updatedAt: null, updatedBy: null, statutoryTypes: [...STATUTORY_DISCOUNT_TYPES] };
+  if (!row)
+    return {
+      ...DEFAULT_DISCOUNT_POLICY,
+      updatedAt: null,
+      updatedBy: null,
+      statutoryTypes: [...STATUTORY_DISCOUNT_TYPES],
+    };
   const value = row.value as unknown as DiscountPolicy;
-  return { ...value, updatedAt: row.updatedAt.toISOString(), updatedBy: row.updatedBy, statutoryTypes: [...STATUTORY_DISCOUNT_TYPES] };
+  return {
+    ...value,
+    updatedAt: row.updatedAt.toISOString(),
+    updatedBy: row.updatedBy,
+    statutoryTypes: [...STATUTORY_DISCOUNT_TYPES],
+  };
 }
 
 /** Staff and Branch Accounts are bound to one branch; their reads are always scoped to it. */
 function branchBoundId(actor: ActorContext): string | null {
-  return actor.role === ROLES.STAFF || actor.role === ROLES.BRANCH ? (actor.branch_ids[0] ?? null) : null;
+  return actor.role === ROLES.STAFF || actor.role === ROLES.BRANCH
+    ? (actor.branch_ids[0] ?? null)
+    : null;
 }
 
 const ORGANIZATION_ADMIN_ONLY_MESSAGE =
@@ -290,7 +328,11 @@ export const settingsService = {
 
     const before = await settingsRepository.findBranchReceiptConfig(branchId);
 
-    const updated = await settingsRepository.upsertBranchReceiptConfig(branchId, data, updatedBy.user_id);
+    const updated = await settingsRepository.upsertBranchReceiptConfig(
+      branchId,
+      data,
+      updatedBy.user_id,
+    );
 
     await recordAuditLog({
       action: 'RECEIPT_CONFIG_UPDATED',
@@ -307,7 +349,10 @@ export const settingsService = {
     return toReceiptConfigResponse(updated);
   },
 
-  async getPaymentMethodConfig(branchId: string, actor: ActorContext): Promise<PaymentMethodConfigResponse | null> {
+  async getPaymentMethodConfig(
+    branchId: string,
+    actor: ActorContext,
+  ): Promise<PaymentMethodConfigResponse | null> {
     await assertBranchAccess(branchId, actor);
 
     const config = await settingsRepository.findPaymentMethodConfig(branchId);
@@ -335,10 +380,18 @@ export const settingsService = {
     const merged = { ...currentState, ...data };
 
     if (!merged.cashEnabled && !merged.gcashEnabled) {
-      throw new SettingsError('PAYMENT_METHOD_ALL_DISABLED', 'At least one payment method must remain enabled', 422);
+      throw new SettingsError(
+        'PAYMENT_METHOD_ALL_DISABLED',
+        'At least one payment method must remain enabled',
+        422,
+      );
     }
 
-    const updated = await settingsRepository.upsertPaymentMethodConfig(branchId, data, actor.user_id);
+    const updated = await settingsRepository.upsertPaymentMethodConfig(
+      branchId,
+      data,
+      actor.user_id,
+    );
 
     await recordAuditLog({
       action: 'PAYMENT_METHOD_CONFIG_UPDATED',
@@ -373,7 +426,11 @@ export const settingsService = {
    * Citizen is never overridable; PWD may only be raised.
    */
   async getEffectiveDiscountPolicy(branchId: string): Promise<EffectiveDiscountPolicy> {
-    const rows = await settingsRepository.findSystemSettings([DISCOUNT_POLICY_KEY, branchDiscountKey(branchId), branchTaxProfileKey(branchId)]);
+    const rows = await settingsRepository.findSystemSettings([
+      DISCOUNT_POLICY_KEY,
+      branchDiscountKey(branchId),
+      branchTaxProfileKey(branchId),
+    ]);
     const byKey = new Map(rows.map((row) => [row.key, row]));
     const organization = toOrganizationResponse(byKey.get(DISCOUNT_POLICY_KEY));
     const overrideRow = byKey.get(branchDiscountKey(branchId));
@@ -381,7 +438,10 @@ export const settingsService = {
     const branchPwd = override?.pwdPercentage ?? null;
     const branchEmployee = override?.employee ?? null;
     const policy: DiscountPolicy = {
-      pwd: { percentage: branchPwd ?? organization.pwd.percentage, isEnabled: organization.pwd.isEnabled },
+      pwd: {
+        percentage: branchPwd ?? organization.pwd.percentage,
+        isEnabled: organization.pwd.isEnabled,
+      },
       senior_citizen: { ...organization.senior_citizen },
       employee: branchEmployee ? { ...branchEmployee } : { ...organization.employee },
       promotional: { ...organization.promotional },
@@ -394,12 +454,23 @@ export const settingsService = {
       overrideUpdatedBy: overrideRow ? overrideRow.updatedBy : null,
       policy,
       sources: {
-        pwd: branchPwd !== null ? 'branch' : policy.pwd.percentage === STATUTORY_DISCOUNT_PERCENT ? 'statute' : 'organization',
-        senior_citizen: isLawfulSeniorRate(policy.senior_citizen.percentage) ? 'statute' : 'organization',
+        pwd:
+          branchPwd !== null
+            ? 'branch'
+            : policy.pwd.percentage === STATUTORY_DISCOUNT_PERCENT
+              ? 'statute'
+              : 'organization',
+        senior_citizen: isLawfulSeniorRate(policy.senior_citizen.percentage)
+          ? 'statute'
+          : 'organization',
         employee: branchEmployee ? 'branch' : 'organization',
       },
       requireDiscountChoice: override?.requireDiscountChoice ?? false,
-      vatRegistration: readTaxProfile(branchId, byKey.get(branchTaxProfileKey(branchId))).vatRegistration === 'vat_registered' ? 'vat_registered' : 'unconfirmed',
+      vatRegistration:
+        readTaxProfile(branchId, byKey.get(branchTaxProfileKey(branchId))).vatRegistration ===
+        'vat_registered'
+          ? 'vat_registered'
+          : 'unconfirmed',
     };
   },
 
@@ -410,7 +481,10 @@ export const settingsService = {
    * gets the organization default, or one branch's effective policy with
    * ?branch_id= (access re-checked).
    */
-  async getDiscountPolicyFor(actor: ActorContext, branchId: string | undefined): Promise<DiscountPolicyResponse> {
+  async getDiscountPolicyFor(
+    actor: ActorContext,
+    branchId: string | undefined,
+  ): Promise<DiscountPolicyResponse> {
     const scoped = branchBoundId(actor) ?? branchId ?? null;
     if (!scoped) return settingsService.getDiscountPolicy();
     await assertBranchAccess(scoped, actor);
@@ -432,7 +506,12 @@ export const settingsService = {
   ): Promise<DiscountPolicyResponse> {
     // POS-PERF-P50R — a supervisor's save here used to change every branch.
     // Supervisors now change only their own branches (updateBranchDiscountSettings).
-    if (updatedBy.role !== ROLES.SUPER_ADMIN) throw new SettingsError('ORGANIZATION_DISCOUNTS_ADMIN_ONLY', ORGANIZATION_ADMIN_ONLY_MESSAGE, 403);
+    if (updatedBy.role !== ROLES.SUPER_ADMIN)
+      throw new SettingsError(
+        'ORGANIZATION_DISCOUNTS_ADMIN_ONLY',
+        ORGANIZATION_ADMIN_ONLY_MESSAGE,
+        403,
+      );
     const before = await settingsService.getDiscountPolicy();
     assertStatutoryRowsUnchanged(data, before);
 
@@ -444,11 +523,17 @@ export const settingsService = {
       merged[type] = { ...before[type], ...data[type] };
     }
 
-    const description = 'Configurable POS discount percentages (PWD, Senior Citizen, Employee, Promotional)';
+    const description =
+      'Configurable POS discount percentages (PWD, Senior Citizen, Employee, Promotional)';
     let saved: { updatedAt: Date } | null;
     if (data.expectedUpdatedAt === undefined) {
       // Older web build (no stale token): last write wins, the pre-P50 behavior.
-      saved = await settingsRepository.upsertSystemSetting(DISCOUNT_POLICY_KEY, merged as unknown as Prisma.InputJsonValue, updatedBy.user_id, description);
+      saved = await settingsRepository.upsertSystemSetting(
+        DISCOUNT_POLICY_KEY,
+        merged as unknown as Prisma.InputJsonValue,
+        updatedBy.user_id,
+        description,
+      );
     } else {
       // POS-PERF-P50 — refuse instead of overwriting a newer save. The merge
       // above read `before`; the conditional write proves nothing changed since.
@@ -456,7 +541,13 @@ export const settingsService = {
       const stale = (expected?.toISOString() ?? null) !== before.updatedAt;
       saved = stale
         ? null
-        : await settingsRepository.writeSystemSettingIfUnchanged(DISCOUNT_POLICY_KEY, merged as unknown as Prisma.InputJsonValue, updatedBy.user_id, expected, description);
+        : await settingsRepository.writeSystemSettingIfUnchanged(
+            DISCOUNT_POLICY_KEY,
+            merged as unknown as Prisma.InputJsonValue,
+            updatedBy.user_id,
+            expected,
+            description,
+          );
       if (!saved) {
         throw new SettingsError(
           'SETTINGS_CHANGED',
@@ -478,7 +569,12 @@ export const settingsService = {
       ipAddress,
     });
 
-    return { ...merged, updatedAt: saved.updatedAt.toISOString(), updatedBy: updatedBy.user_id, statutoryTypes: [...STATUTORY_DISCOUNT_TYPES] };
+    return {
+      ...merged,
+      updatedAt: saved.updatedAt.toISOString(),
+      updatedBy: updatedBy.user_id,
+      statutoryTypes: [...STATUTORY_DISCOUNT_TYPES],
+    };
   },
 
   /**
@@ -488,7 +584,10 @@ export const settingsService = {
    * Discount Settings. POS-PERF-P50R — scoped to one branch for a
    * staff/branch caller or with ?branch_id=, adding its VAT registration.
    */
-  async getTaxConfiguration(actor?: ActorContext, branchId?: string): Promise<TaxConfigurationResponse> {
+  async getTaxConfiguration(
+    actor?: ActorContext,
+    branchId?: string,
+  ): Promise<TaxConfigurationResponse> {
     const base = {
       vatRatePercent: VAT_RATE_PERCENT,
       pricesIncludeVat: PRICES_INCLUDE_VAT,
@@ -501,7 +600,11 @@ export const settingsService = {
       return {
         ...base,
         scope: 'organization',
-        discountRates: { pwd: policy.pwd.percentage, senior_citizen: policy.senior_citizen.percentage, employee: policy.employee.percentage },
+        discountRates: {
+          pwd: policy.pwd.percentage,
+          senior_citizen: policy.senior_citizen.percentage,
+          employee: policy.employee.percentage,
+        },
         statutoryRateMismatch: statutoryRowsOffStatute(policy),
       };
     }
@@ -510,7 +613,11 @@ export const settingsService = {
     return {
       ...base,
       scope: 'branch',
-      discountRates: { pwd: policy.pwd.percentage, senior_citizen: policy.senior_citizen.percentage, employee: policy.employee.percentage },
+      discountRates: {
+        pwd: policy.pwd.percentage,
+        senior_citizen: policy.senior_citizen.percentage,
+        employee: policy.employee.percentage,
+      },
       statutoryRateMismatch: statutoryRowsOffStatute(policy),
       branchId: scoped,
       vatRegistration,
@@ -518,14 +625,21 @@ export const settingsService = {
   },
 
   /** POS-PERF-P50R — Settings → Discounts & VAT for one branch: defaults, override, effective values and permissions. */
-  async getBranchDiscountSettings(branchId: string, actor: ActorContext): Promise<BranchDiscountSettingsResponse> {
+  async getBranchDiscountSettings(
+    branchId: string,
+    actor: ActorContext,
+  ): Promise<BranchDiscountSettingsResponse> {
     await assertBranchAccess(branchId, actor);
     const branch = await branchesRepository.findById(branchId);
     if (!branch) throw new SettingsError('BRANCH_NOT_FOUND', 'Branch not found', 404);
     return settingsService.describeBranchDiscountSettings(branchId, branch.name, actor);
   },
 
-  async describeBranchDiscountSettings(branchId: string, branchName: string, actor: ActorContext): Promise<BranchDiscountSettingsResponse> {
+  async describeBranchDiscountSettings(
+    branchId: string,
+    branchName: string,
+    actor: ActorContext,
+  ): Promise<BranchDiscountSettingsResponse> {
     const [effective, taxRow] = await Promise.all([
       settingsService.getEffectiveDiscountPolicy(branchId),
       settingsRepository.findSystemSetting(branchTaxProfileKey(branchId)),
@@ -534,7 +648,12 @@ export const settingsService = {
     return {
       branchId,
       branchName,
-      organization: { pwd: organization.pwd, senior_citizen: organization.senior_citizen, employee: organization.employee, updatedAt: organization.updatedAt },
+      organization: {
+        pwd: organization.pwd,
+        senior_citizen: organization.senior_citizen,
+        employee: organization.employee,
+        updatedAt: organization.updatedAt,
+      },
       override: effective.override,
       effective: {
         pwd: { ...policy.pwd, source: sources.pwd },
@@ -570,13 +689,30 @@ export const settingsService = {
     await assertBranchAccess(branchId, actor);
     const branch = await branchesRepository.findById(branchId);
     if (!branch) throw new SettingsError('BRANCH_NOT_FOUND', 'Branch not found', 404);
-    if (branch.status !== 'active') throw new SettingsError('BRANCH_INACTIVE', 'Discounts can only be changed for an active branch.', 422);
+    if (branch.status !== 'active')
+      throw new SettingsError(
+        'BRANCH_INACTIVE',
+        'Discounts can only be changed for an active branch.',
+        422,
+      );
     if (data.pwdPercentage !== null && !isLawfulPwdRate(data.pwdPercentage)) {
-      throw new SettingsError('STATUTORY_DISCOUNT_LOCKED', `The PWD discount must be at least ${STATUTORY_DISCOUNT_PERCENT}% (RA 10754) and at most 100%.`, 422);
+      throw new SettingsError(
+        'STATUTORY_DISCOUNT_LOCKED',
+        `The PWD discount must be at least ${STATUTORY_DISCOUNT_PERCENT}% (RA 10754) and at most 100%.`,
+        422,
+      );
     }
 
-    const before = await settingsService.describeBranchDiscountSettings(branchId, branch.name, actor);
-    const value: BranchDiscountOverride = { employee: data.employee, pwdPercentage: data.pwdPercentage, requireDiscountChoice: data.requireDiscountChoice };
+    const before = await settingsService.describeBranchDiscountSettings(
+      branchId,
+      branch.name,
+      actor,
+    );
+    const value: BranchDiscountOverride = {
+      employee: data.employee,
+      pwdPercentage: data.pwdPercentage,
+      requireDiscountChoice: data.requireDiscountChoice,
+    };
     const expected = data.expectedUpdatedAt === null ? null : new Date(data.expectedUpdatedAt);
     const stale = (expected?.toISOString() ?? null) !== before.updatedAt;
     const saved = stale
@@ -593,10 +729,20 @@ export const settingsService = {
         'SETTINGS_CHANGED',
         `Discount settings for ${branch.name} were changed by someone else after you opened them. Reload to see the current values, then make your change again.`,
         409,
-        { current: await settingsService.describeBranchDiscountSettings(branchId, branch.name, actor) },
+        {
+          current: await settingsService.describeBranchDiscountSettings(
+            branchId,
+            branch.name,
+            actor,
+          ),
+        },
       );
     }
-    const after = await settingsService.describeBranchDiscountSettings(branchId, branch.name, actor);
+    const after = await settingsService.describeBranchDiscountSettings(
+      branchId,
+      branch.name,
+      actor,
+    );
     await recordAuditLog({
       action: 'BRANCH_DISCOUNT_SETTINGS_UPDATED',
       entityType: 'system_setting',
@@ -652,7 +798,11 @@ export const settingsService = {
     });
 
     const updated = await settingsRepository.findSystemSetting(WORK_HOURS_POLICY_KEY);
-    return { ...data, updatedAt: updated?.updatedAt.toISOString() ?? new Date().toISOString(), updatedBy: updatedBy.user_id };
+    return {
+      ...data,
+      updatedAt: updated?.updatedAt.toISOString() ?? new Date().toISOString(),
+      updatedBy: updatedBy.user_id,
+    };
   },
 
   /**
@@ -664,7 +814,25 @@ export const settingsService = {
    * back to DEFAULT_WORK_HOURS_POLICY (480 minutes) on a missing row, same
    * fallback semantics as getWorkHoursPolicy.
    */
-  async getRegularShiftMinutes(branchId?: string): Promise<number> {
+  async getRegularShiftMinutes(
+    branchId?: string,
+    at = new Date(),
+    legacyOnly = false,
+  ): Promise<number> {
+    if (branchId && !legacyOnly) {
+      const latest = await payrollRepository.findEffectivePolicy(
+        branchId,
+        payrollRepository.dateOnly('9999-12-31'),
+      );
+      if (latest) {
+        const date = payrollRepository.dateOnly(businessDateKey(at, latest.timezone));
+        const policy =
+          latest.effectiveFrom && latest.effectiveFrom <= date
+            ? latest
+            : await payrollRepository.findEffectivePolicy(branchId, date);
+        if (policy?.regularShiftMinutes != null) return policy.regularShiftMinutes;
+      }
+    }
     if (branchId) {
       const effective = await settingsService.getBranchWorkHours(branchId);
       return Math.round(effective.regularHours * 60);
@@ -680,12 +848,17 @@ export const settingsService = {
    * originate from a request; attendance's internal calls pass a branch the
    * record already belongs to.
    */
-  async getBranchWorkHours(branchId: string, branchName: string | null = null): Promise<BranchWorkHoursResponse> {
+  async getBranchWorkHours(
+    branchId: string,
+    branchName: string | null = null,
+  ): Promise<BranchWorkHoursResponse> {
     const [global, override] = await Promise.all([
       settingsService.getWorkHoursPolicy(),
       settingsRepository.findSystemSetting(branchWorkHoursKey(branchId)),
     ]);
-    const overrideHours = override ? (override.value as unknown as { regularHours: number }).regularHours : null;
+    const overrideHours = override
+      ? (override.value as unknown as { regularHours: number }).regularHours
+      : null;
     return {
       branchId,
       branchName,
@@ -699,18 +872,25 @@ export const settingsService = {
   },
 
   /** Read-only roll-up for the Admin Settings view: every branch's effective value and where it comes from. */
-  async listBranchWorkHours(): Promise<{ global: WorkHoursPolicyResponse; branches: BranchWorkHoursResponse[] }> {
+  async listBranchWorkHours(): Promise<{
+    global: WorkHoursPolicyResponse;
+    branches: BranchWorkHoursResponse[];
+  }> {
     const [global, overrides, branches] = await Promise.all([
       settingsService.getWorkHoursPolicy(),
       settingsRepository.findSystemSettingsByPrefix(BRANCH_WORK_HOURS_KEY_PREFIX),
       branchesRepository.findAllNames(),
     ]);
-    const overrideByBranch = new Map(overrides.map((row) => [row.key.slice(BRANCH_WORK_HOURS_KEY_PREFIX.length), row]));
+    const overrideByBranch = new Map(
+      overrides.map((row) => [row.key.slice(BRANCH_WORK_HOURS_KEY_PREFIX.length), row]),
+    );
     return {
       global,
       branches: branches.map((branch) => {
         const row = overrideByBranch.get(branch.id);
-        const overrideHours = row ? (row.value as unknown as { regularHours: number }).regularHours : null;
+        const overrideHours = row
+          ? (row.value as unknown as { regularHours: number }).regularHours
+          : null;
         return {
           branchId: branch.id,
           branchName: branch.name,
@@ -753,7 +933,11 @@ export const settingsService = {
   },
 
   /** Removes the override so the branch falls back to the global value again. */
-  async clearBranchWorkHours(branchId: string, actor: ActorContext, ipAddress: string | null): Promise<BranchWorkHoursResponse> {
+  async clearBranchWorkHours(
+    branchId: string,
+    actor: ActorContext,
+    ipAddress: string | null,
+  ): Promise<BranchWorkHoursResponse> {
     const before = await settingsService.getBranchWorkHours(branchId);
     await settingsRepository.deleteSystemSetting(branchWorkHoursKey(branchId));
     if (before.source === 'branch') {
@@ -794,13 +978,24 @@ export const settingsService = {
    * flipped it and why must be in the tamper-evident audit chain, not just
    * this row's own updatedBy/updatedAt columns.
    */
-  async setWriteGate(data: UpdateWriteGateInput, updatedBy: ActorContext, ipAddress: string | null): Promise<WriteGateResponse> {
+  async setWriteGate(
+    data: UpdateWriteGateInput,
+    updatedBy: ActorContext,
+    ipAddress: string | null,
+  ): Promise<WriteGateResponse> {
     if (data.enabled && !data.reason) {
-      throw new SettingsError('REASON_REQUIRED', 'A reason is required when closing the write gate', 422);
+      throw new SettingsError(
+        'REASON_REQUIRED',
+        'A reason is required when closing the write gate',
+        422,
+      );
     }
 
     const before = await settingsService.getWriteGate();
-    const value: WriteGateStateValue = { enabled: data.enabled, reason: data.enabled ? (data.reason as string) : null };
+    const value: WriteGateStateValue = {
+      enabled: data.enabled,
+      reason: data.enabled ? (data.reason as string) : null,
+    };
 
     await settingsRepository.upsertSystemSetting(
       WRITE_GATE_KEY,

@@ -1,5 +1,12 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { clockInSchema, clockOutSchema, manualOverrideSchema, attendanceQuerySchema, adminAttendanceQuerySchema, breakActionSchema } from '@potato-corner/shared';
+import {
+  clockInSchema,
+  clockOutSchema,
+  manualOverrideSchema,
+  attendanceQuerySchema,
+  adminAttendanceQuerySchema,
+  breakActionSchema,
+} from '@potato-corner/shared';
 import { attendanceService } from './attendance.service.js';
 import { AttendanceError } from './attendance.types.js';
 import { authenticate } from '../../middleware/authenticate.js';
@@ -12,7 +19,10 @@ import { resolveDateRangeBoundary } from '../../lib/manila-time.js';
 
 const router: Router = Router();
 
-function requireUser(req: Request, res: Response): req is Request & { user: NonNullable<Request['user']> } {
+function requireUser(
+  req: Request,
+  res: Response,
+): req is Request & { user: NonNullable<Request['user']> } {
   if (!req.user) {
     res.status(401).json({ data: null, error: { code: 'TOKEN_MISSING' }, meta: null });
     return false;
@@ -22,18 +32,30 @@ function requireUser(req: Request, res: Response): req is Request & { user: NonN
 
 function handleAttendanceError(error: unknown, res: Response, next: NextFunction): void {
   if (error instanceof AttendanceError) {
-    res.status(error.statusCode).json({ data: null, error: { code: error.code, message: error.message, details: error.details }, meta: null });
+    res
+      .status(error.statusCode)
+      .json({
+        data: null,
+        error: { code: error.code, message: error.message, details: error.details },
+        meta: null,
+      });
     return;
   }
   next(error);
 }
 
-function parseListQuery(req: Request, res: Response): { from?: Date; to?: Date; employeeId?: string; page: number; limit: number } | null {
+function parseListQuery(
+  req: Request,
+  res: Response,
+): { from?: Date; to?: Date; employeeId?: string; page: number; limit: number } | null {
   const parsed = attendanceQuerySchema.safeParse(req.query);
   if (!parsed.success) {
     res.status(422).json({
       data: null,
-      error: { code: 'VALIDATION_ERROR', fields: parsed.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message })) },
+      error: {
+        code: 'VALIDATION_ERROR',
+        fields: parsed.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message })),
+      },
       meta: null,
     });
     return null;
@@ -57,7 +79,13 @@ router.post(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!requireUser(req, res)) return;
-      const body = req.body as { employee_id: string; branch_id: string; device_time?: string; gps_lat: number; gps_lng: number };
+      const body = req.body as {
+        employee_id: string;
+        branch_id: string;
+        device_time?: string;
+        gps_lat: number;
+        gps_lng: number;
+      };
       const record = await attendanceService.clockIn(
         {
           employeeId: body.employee_id,
@@ -126,7 +154,10 @@ router.post(
     try {
       if (!requireUser(req, res)) return;
       const body = req.body as { branch_id: string };
-      const record = await attendanceService.startBreak(req.user.user_id, body.branch_id, { id: req.user.user_id, role: req.user.role });
+      const record = await attendanceService.startBreak(req.user.user_id, body.branch_id, {
+        id: req.user.user_id,
+        role: req.user.role,
+      });
       res.status(201).json({ data: record, error: null, meta: null });
     } catch (error) {
       handleAttendanceError(error, res, next);
@@ -145,7 +176,10 @@ router.post(
     try {
       if (!requireUser(req, res)) return;
       const body = req.body as { branch_id: string };
-      const record = await attendanceService.endBreak(req.user.user_id, body.branch_id, { id: req.user.user_id, role: req.user.role });
+      const record = await attendanceService.endBreak(req.user.user_id, body.branch_id, {
+        id: req.user.user_id,
+        role: req.user.role,
+      });
       res.status(200).json({ data: record, error: null, meta: null });
     } catch (error) {
       handleAttendanceError(error, res, next);
@@ -155,36 +189,48 @@ router.post(
 
 // POS-PERF-P40 — Admin cross-branch monitoring with branch / supervisor /
 // employee / date filters, plus the open-now view. Read-only.
-router.get('/admin', authenticate, adminOnly, requirePasswordChange, async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    if (!requireUser(req, res)) return;
-    const parsed = adminAttendanceQuerySchema.safeParse(req.query);
-    if (!parsed.success) {
-      res.status(422).json({
-        data: null,
-        error: { code: 'VALIDATION_ERROR', fields: parsed.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message })) },
-        meta: null,
-      });
-      return;
+router.get(
+  '/admin',
+  authenticate,
+  adminOnly,
+  requirePasswordChange,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!requireUser(req, res)) return;
+      const parsed = adminAttendanceQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        res.status(422).json({
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            fields: parsed.error.issues.map((i) => ({
+              field: i.path.join('.'),
+              message: i.message,
+            })),
+          },
+          meta: null,
+        });
+        return;
+      }
+      const result = await attendanceService.getForAdmin(
+        {
+          branchId: parsed.data.branch_id,
+          supervisorId: parsed.data.supervisor_id,
+          employeeId: parsed.data.employee_id,
+          openOnly: parsed.data.open_only,
+          from: parsed.data.from ? resolveDateRangeBoundary(parsed.data.from, 'start') : undefined,
+          to: parsed.data.to ? resolveDateRangeBoundary(parsed.data.to, 'end') : undefined,
+          page: parsed.data.page,
+          limit: parsed.data.limit,
+        },
+        req.user,
+      );
+      res.status(200).json({ data: result, error: null, meta: null });
+    } catch (error) {
+      handleAttendanceError(error, res, next);
     }
-    const result = await attendanceService.getForAdmin(
-      {
-        branchId: parsed.data.branch_id,
-        supervisorId: parsed.data.supervisor_id,
-        employeeId: parsed.data.employee_id,
-        openOnly: parsed.data.open_only,
-        from: parsed.data.from ? resolveDateRangeBoundary(parsed.data.from, 'start') : undefined,
-        to: parsed.data.to ? resolveDateRangeBoundary(parsed.data.to, 'end') : undefined,
-        page: parsed.data.page,
-        limit: parsed.data.limit,
-      },
-      req.user,
-    );
-    res.status(200).json({ data: result, error: null, meta: null });
-  } catch (error) {
-    handleAttendanceError(error, res, next);
-  }
-});
+  },
+);
 
 // POS-PERF-P47 — Supervisor dashboard Attendance Overview: who is clocked
 // in right now and who clocked out today, from attendance records only.
@@ -240,7 +286,11 @@ router.get(
       if (!requireUser(req, res)) return;
       const filters = parseListQuery(req, res);
       if (!filters) return;
-      const result = await attendanceService.getByEmployee(req.params.employeeId as string, filters, req.user);
+      const result = await attendanceService.getByEmployee(
+        req.params.employeeId as string,
+        filters,
+        req.user,
+      );
       res.status(200).json({ data: result, error: null, meta: null });
     } catch (error) {
       handleAttendanceError(error, res, next);
@@ -268,19 +318,32 @@ router.post(
       if (!requireUser(req, res)) return;
       const body = req.body as {
         original_record_id: string;
+        expected_updated_at?: string;
         correction_reason: string;
         clock_in_server_time?: string;
         clock_out_server_time?: string | null;
         break_minutes?: number;
+        break_intervals?: Array<{ started_at: string; ended_at: string }>;
       };
       const record = await attendanceService.manualOverride(
         body.original_record_id,
         {
           correctionReason: body.correction_reason,
-          clockInServerTime: body.clock_in_server_time ? new Date(body.clock_in_server_time) : undefined,
+          expectedUpdatedAt: body.expected_updated_at,
+          clockInServerTime: body.clock_in_server_time
+            ? new Date(body.clock_in_server_time)
+            : undefined,
           clockOutServerTime:
-            body.clock_out_server_time === undefined ? undefined : body.clock_out_server_time === null ? null : new Date(body.clock_out_server_time),
+            body.clock_out_server_time === undefined
+              ? undefined
+              : body.clock_out_server_time === null
+                ? null
+                : new Date(body.clock_out_server_time),
           breakMinutes: body.break_minutes,
+          breakIntervals: body.break_intervals?.map((interval) => ({
+            startedAt: new Date(interval.started_at),
+            endedAt: new Date(interval.ended_at),
+          })),
         },
         { id: req.user.user_id, role: req.user.role },
       );

@@ -130,18 +130,26 @@ export const attendanceRepository = {
         administrativelyTerminatedAt: null,
       },
       orderBy: { clockInServerTime: 'desc' },
-      include: { breaks: { where: { endedAt: null }, select: { id: true, startedAt: true }, take: 1 } },
+      include: {
+        breaks: { where: { endedAt: null }, select: { id: true, startedAt: true }, take: 1 },
+      },
     });
   },
 
-  findById(id: string) {
-    return prisma.attendanceRecord.findUnique({ where: { id }, include: { breaks: breaksInclude } });
+  findById(id: string, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).attendanceRecord.findUnique({
+      where: { id },
+      include: { breaks: breaksInclude },
+    });
   },
 
   /** POS-PERF-P51 — all intervals of one record (oldest first), read through the caller's tx so totals are computed under the same lock as the write. */
   findBreaks(attendanceRecordId: string, tx?: Prisma.TransactionClient) {
     const client = tx ?? prisma;
-    return client.attendanceBreak.findMany({ where: { attendanceRecordId }, orderBy: { startedAt: 'asc' } });
+    return client.attendanceBreak.findMany({
+      where: { attendanceRecordId },
+      orderBy: { startedAt: 'asc' },
+    });
   },
 
   createBreak(data: CreateBreakRow, tx: Prisma.TransactionClient) {
@@ -157,7 +165,10 @@ export const attendanceRepository = {
   /** The record with its full break history — the shape every write endpoint returns. */
   findByIdWithBreaks(id: string, tx?: Prisma.TransactionClient) {
     const client = tx ?? prisma;
-    return client.attendanceRecord.findUnique({ where: { id }, include: { breaks: breaksInclude } });
+    return client.attendanceRecord.findUnique({
+      where: { id },
+      include: { breaks: breaksInclude },
+    });
   },
 
   findBranchAssignment(employeeId: string, branchId: string) {
@@ -185,16 +196,63 @@ export const attendanceRepository = {
 
   clockOut(id: string, data: ClockOutRow, tx?: Prisma.TransactionClient) {
     const client = tx ?? prisma;
-    return client.attendanceRecord.update({ where: { id }, data, include: { breaks: breaksInclude } });
+    return client.attendanceRecord.update({
+      where: { id },
+      data,
+      include: { breaks: breaksInclude },
+    });
   },
 
-  /** Creates the correction row. The original row it supersedes is soft-deleted separately via softDelete — never in the same call, so the service can audit-log both steps distinctly. */
-  createOverride(data: CreateOverrideRow) {
-    return prisma.attendanceRecord.create({ data: { ...data, status: 'corrected' } });
+  findCorrectionOverlap(
+    employeeId: string,
+    originalId: string,
+    clockIn: Date,
+    clockOut: Date | null,
+    tx: Prisma.TransactionClient,
+  ) {
+    return tx.attendanceRecord.findFirst({
+      where: {
+        employeeId,
+        id: { not: originalId },
+        deletedAt: null,
+        ...(clockOut ? { clockInServerTime: { lt: clockOut } } : {}),
+        OR: [{ clockOutServerTime: null }, { clockOutServerTime: { gt: clockIn } }],
+      },
+      select: { id: true },
+    });
   },
 
-  softDelete(id: string) {
-    return prisma.attendanceRecord.update({ where: { id }, data: { deletedAt: new Date() } });
+  createOverride(
+    data: CreateOverrideRow,
+    tx?: Prisma.TransactionClient,
+    intervals?: Array<{ startedAt: Date; endedAt: Date }>,
+  ) {
+    return (tx ?? prisma).attendanceRecord.create({
+      data: {
+        ...data,
+        status: 'corrected',
+        ...(intervals
+          ? {
+              breaks: {
+                create: intervals.map((interval) => ({
+                  ...interval,
+                  startedBy: data.correctedBy,
+                  endedBy: data.correctedBy,
+                  endReason: 'resumed',
+                })),
+              },
+            }
+          : {}),
+      },
+      ...(intervals ? { include: { breaks: breaksInclude } } : {}),
+    });
+  },
+
+  softDelete(id: string, tx?: Prisma.TransactionClient) {
+    return (tx ?? prisma).attendanceRecord.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
   },
 
   /**
@@ -204,7 +262,9 @@ export const attendanceRepository = {
    * assignments are included so the service can apply the exact rule the
    * dashboard's "Staff Clocked In" count uses (countStaffTimedInByBranch).
    */
-  async findForAdmin(filters: AttendanceListFilters & { branchIds?: string[]; openOnly?: boolean }) {
+  async findForAdmin(
+    filters: AttendanceListFilters & { branchIds?: string[]; openOnly?: boolean },
+  ) {
     const range = filters.openOnly ? undefined : dateRangeWhere(filters.from, filters.to);
     const where: Prisma.AttendanceRecordWhereInput = {
       deletedAt: null,
@@ -224,7 +284,11 @@ export const attendanceRepository = {
               lastName: true,
               employeeCode: true,
               account: {
-                select: { status: true, isActive: true, branchAssignments: { where: { removedAt: null }, select: { branchId: true } } },
+                select: {
+                  status: true,
+                  isActive: true,
+                  branchAssignments: { where: { removedAt: null }, select: { branchId: true } },
+                },
               },
             },
           },
@@ -264,7 +328,13 @@ export const attendanceRepository = {
     const employeeSelect = {
       firstName: true,
       lastName: true,
-      account: { select: { isActive: true, status: true, branchAssignments: { where: { branchId, removedAt: null }, select: { id: true } } } },
+      account: {
+        select: {
+          isActive: true,
+          status: true,
+          branchAssignments: { where: { branchId, removedAt: null }, select: { id: true } },
+        },
+      },
     } satisfies Prisma.PersonSelect;
     const [open, closedToday] = await Promise.all([
       prisma.attendanceRecord.findMany({
@@ -338,7 +408,13 @@ export const attendanceRepository = {
       prisma.attendanceRecord.count({ where }),
     ]);
 
-    return { records: records.map(({ employee, ...record }) => ({ ...record, employee: withLiveAccount(employee) })), total };
+    return {
+      records: records.map(({ employee, ...record }) => ({
+        ...record,
+        employee: withLiveAccount(employee),
+      })),
+      total,
+    };
   },
 
   async findByEmployee(employeeId: string, filters: AttendanceListFilters) {

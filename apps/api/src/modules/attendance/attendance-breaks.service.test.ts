@@ -11,7 +11,9 @@ import { attendanceResponseSchema, attendanceSummaryResponseSchema } from '@pota
  * attendance-breaks.integration.test.ts.
  */
 vi.mock('../../lib/notify.js', () => ({ notifyBranch: vi.fn(), notifySuperAdmin: vi.fn() }));
-vi.mock('../../middleware/audit-log.js', () => ({ recordAuditLog: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../middleware/audit-log.js', () => ({
+  recordAuditLog: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('./attendance.repository.js', () => ({
   attendanceRepository: {
     findActiveRecord: vi.fn(),
@@ -24,6 +26,7 @@ vi.mock('./attendance.repository.js', () => ({
     findBranchAssignment: vi.fn(),
     findSummaryRows: vi.fn(),
     createOverride: vi.fn(),
+    findCorrectionOverlap: vi.fn(),
     softDelete: vi.fn(),
   },
 }));
@@ -31,9 +34,15 @@ const txClient = vi.hoisted(() => ({ $executeRaw: vi.fn().mockResolvedValue(unde
 vi.mock('../../lib/prisma.js', () => ({
   prisma: { $transaction: vi.fn((callback: (tx: unknown) => unknown) => callback(txClient)) },
 }));
-vi.mock('../cash/cash.repository.js', () => ({ cashRepository: { findActiveShift: vi.fn().mockResolvedValue(null) } }));
-vi.mock('../cash/cash.service.js', () => ({ cashService: { autoCloseShift: vi.fn(), autoOpenShift: vi.fn() } }));
-vi.mock('../settings/settings.service.js', () => ({ settingsService: { getRegularShiftMinutes: vi.fn().mockResolvedValue(480) } }));
+vi.mock('../cash/cash.repository.js', () => ({
+  cashRepository: { findActiveShift: vi.fn().mockResolvedValue(null) },
+}));
+vi.mock('../cash/cash.service.js', () => ({
+  cashService: { autoCloseShift: vi.fn(), autoOpenShift: vi.fn() },
+}));
+vi.mock('../settings/settings.service.js', () => ({
+  settingsService: { getRegularShiftMinutes: vi.fn().mockResolvedValue(480) },
+}));
 vi.mock('../branches/branches.repository.js', () => ({ branchesRepository: {} }));
 
 const { attendanceRepository } = await import('./attendance.repository.js');
@@ -75,12 +84,18 @@ function record(overrides: Record<string, unknown> = {}) {
     originalRecordId: null,
     deletedAt: null,
     createdAt: at('2026-10-30T00:00:00.000Z'),
+    updatedAt: at('2026-10-30T00:00:00.000Z'),
     breaks: [],
     ...overrides,
   };
 }
 
-function interval(id: string, startedAt: string, endedAt: string | null, endReason: 'resumed' | 'clock_out' | null = endedAt ? 'resumed' : null) {
+function interval(
+  id: string,
+  startedAt: string,
+  endedAt: string | null,
+  endReason: 'resumed' | 'clock_out' | null = endedAt ? 'resumed' : null,
+) {
   return { id, startedAt: at(startedAt), endedAt: endedAt ? at(endedAt) : null, endReason };
 }
 
@@ -115,7 +130,10 @@ describe('computeAttendanceTimes (server-side accounting)', () => {
     const t = computeAttendanceTimes(
       record({
         clockOutServerTime: at('2026-10-30T09:00:00.000Z'),
-        breaks: [interval(BREAK_1, '2026-10-30T03:00:00.000Z', '2026-10-30T03:45:00.000Z'), interval(BREAK_2, '2026-10-30T06:00:00.000Z', '2026-10-30T06:15:00.000Z')],
+        breaks: [
+          interval(BREAK_1, '2026-10-30T03:00:00.000Z', '2026-10-30T03:45:00.000Z'),
+          interval(BREAK_2, '2026-10-30T06:00:00.000Z', '2026-10-30T06:15:00.000Z'),
+        ],
       }),
       at('2026-10-31T00:00:00.000Z'),
     );
@@ -163,20 +181,28 @@ describe('attendanceService.startBreak', () => {
 
     expect(txClient.$executeRaw).toHaveBeenCalled();
     expect(attendanceRepository.createBreak).toHaveBeenCalledWith(
-      { attendanceRecordId: RECORD, startedAt: at('2026-10-30T04:00:00.000Z'), startedBy: EMPLOYEE },
+      {
+        attendanceRecordId: RECORD,
+        startedAt: at('2026-10-30T04:00:00.000Z'),
+        startedBy: EMPLOYEE,
+      },
       txClient,
     );
     expect(result.attendance_state).toBe('on_break');
     expect(result.current_break_started_at).toBe('2026-10-30T04:00:00.000Z');
     expect(result.clock_out_server_time).toBeNull();
     expect(attendanceResponseSchema.safeParse(result).success).toBe(true);
-    expect(recordAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ATTENDANCE_BREAK_STARTED', entityId: BREAK_1 }));
+    expect(recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ATTENDANCE_BREAK_STARTED', entityId: BREAK_1 }),
+    );
     expect(notifyBranch).toHaveBeenCalledWith(BRANCH, 'attendance:break_started', result);
   });
 
   it('a repeated Start Break finds the open break and returns 409 ALREADY_ON_BREAK without creating a second interval', async () => {
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(record() as never);
-    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([interval(BREAK_1, '2026-10-30T04:00:00.000Z', null)] as never);
+    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([
+      interval(BREAK_1, '2026-10-30T04:00:00.000Z', null),
+    ] as never);
 
     await expect(attendanceService.startBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({
       code: 'ALREADY_ON_BREAK',
@@ -191,18 +217,29 @@ describe('attendanceService.startBreak', () => {
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(record() as never);
     vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([]);
     vi.mocked(attendanceRepository.createBreak).mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' }),
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
     );
 
-    await expect(attendanceService.startBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({ code: 'ALREADY_ON_BREAK' });
+    await expect(attendanceService.startBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({
+      code: 'ALREADY_ON_BREAK',
+    });
   });
 
   it('refuses when not clocked in, or clocked in at a different branch (409 NOT_CLOCKED_IN)', async () => {
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(null);
-    await expect(attendanceService.startBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({ code: 'NOT_CLOCKED_IN' });
+    await expect(attendanceService.startBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({
+      code: 'NOT_CLOCKED_IN',
+    });
 
-    vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(record({ branchId: OTHER_BRANCH }) as never);
-    await expect(attendanceService.startBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({ code: 'NOT_CLOCKED_IN' });
+    vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(
+      record({ branchId: OTHER_BRANCH }) as never,
+    );
+    await expect(attendanceService.startBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({
+      code: 'NOT_CLOCKED_IN',
+    });
     expect(attendanceRepository.createBreak).not.toHaveBeenCalled();
   });
 
@@ -210,13 +247,17 @@ describe('attendanceService.startBreak', () => {
     vi.useFakeTimers();
     vi.setSystemTime(at('2026-10-30T04:59:59.000Z'));
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(record() as never);
-    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([interval(BREAK_1, '2026-10-30T04:00:00.000Z', '2026-10-30T05:00:00.000Z')] as never);
+    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([
+      interval(BREAK_1, '2026-10-30T04:00:00.000Z', '2026-10-30T05:00:00.000Z'),
+    ] as never);
     vi.mocked(attendanceRepository.createBreak).mockResolvedValue({ id: BREAK_2 } as never);
     vi.mocked(attendanceRepository.findByIdWithBreaks).mockResolvedValue(record() as never);
 
     await attendanceService.startBreak(EMPLOYEE, BRANCH, ACTOR);
 
-    expect(vi.mocked(attendanceRepository.createBreak).mock.calls[0]?.[0].startedAt).toEqual(at('2026-10-30T05:00:00.000Z'));
+    expect(vi.mocked(attendanceRepository.createBreak).mock.calls[0]?.[0].startedAt).toEqual(
+      at('2026-10-30T05:00:00.000Z'),
+    );
   });
 });
 
@@ -225,10 +266,14 @@ describe('attendanceService.endBreak (Resume Work)', () => {
     vi.useFakeTimers();
     vi.setSystemTime(at('2026-10-30T04:30:00.000Z'));
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(record() as never);
-    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([interval(BREAK_1, '2026-10-30T04:00:00.000Z', null)] as never);
+    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([
+      interval(BREAK_1, '2026-10-30T04:00:00.000Z', null),
+    ] as never);
     vi.mocked(attendanceRepository.closeBreak).mockResolvedValue(1);
     vi.mocked(attendanceRepository.findByIdWithBreaks).mockResolvedValue(
-      record({ breaks: [interval(BREAK_1, '2026-10-30T04:00:00.000Z', '2026-10-30T04:30:00.000Z')] }) as never,
+      record({
+        breaks: [interval(BREAK_1, '2026-10-30T04:00:00.000Z', '2026-10-30T04:30:00.000Z')],
+      }) as never,
     );
 
     const result = await attendanceService.endBreak(EMPLOYEE, BRANCH, ACTOR);
@@ -242,23 +287,34 @@ describe('attendanceService.endBreak (Resume Work)', () => {
     expect(result.attendance_state).toBe('working');
     expect(result.elapsed_break_seconds).toBe(30 * 60);
     expect(result.elapsed_work_seconds).toBe(4 * 3600);
-    expect(recordAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ATTENDANCE_BREAK_ENDED', entityId: BREAK_1 }));
+    expect(recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ATTENDANCE_BREAK_ENDED', entityId: BREAK_1 }),
+    );
   });
 
   it('a repeated Resume (first one already committed) gets 409 NOT_ON_BREAK and writes nothing', async () => {
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(record() as never);
-    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([interval(BREAK_1, '2026-10-30T04:00:00.000Z', '2026-10-30T04:30:00.000Z')] as never);
+    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([
+      interval(BREAK_1, '2026-10-30T04:00:00.000Z', '2026-10-30T04:30:00.000Z'),
+    ] as never);
 
-    await expect(attendanceService.endBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({ code: 'NOT_ON_BREAK', statusCode: 409 });
+    await expect(attendanceService.endBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({
+      code: 'NOT_ON_BREAK',
+      statusCode: 409,
+    });
     expect(attendanceRepository.closeBreak).not.toHaveBeenCalled();
   });
 
   it('a concurrent close that already won (0 rows changed) is NOT_ON_BREAK, not a second end', async () => {
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(record() as never);
-    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([interval(BREAK_1, '2026-10-30T04:00:00.000Z', null)] as never);
+    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([
+      interval(BREAK_1, '2026-10-30T04:00:00.000Z', null),
+    ] as never);
     vi.mocked(attendanceRepository.closeBreak).mockResolvedValue(0);
 
-    await expect(attendanceService.endBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({ code: 'NOT_ON_BREAK' });
+    await expect(attendanceService.endBreak(EMPLOYEE, BRANCH, ACTOR)).rejects.toMatchObject({
+      code: 'NOT_ON_BREAK',
+    });
     expect(recordAuditLog).not.toHaveBeenCalled();
   });
 });
@@ -268,10 +324,15 @@ describe('attendanceService.clockOut while on break', () => {
     vi.useFakeTimers();
     vi.setSystemTime(at('2026-10-30T09:00:00.000Z'));
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(record() as never);
-    const breaks = [interval(BREAK_1, '2026-10-30T03:00:00.000Z', '2026-10-30T03:30:00.000Z'), interval(BREAK_2, '2026-10-30T08:30:00.000Z', null)];
+    const breaks = [
+      interval(BREAK_1, '2026-10-30T03:00:00.000Z', '2026-10-30T03:30:00.000Z'),
+      interval(BREAK_2, '2026-10-30T08:30:00.000Z', null),
+    ];
     vi.mocked(attendanceRepository.findBreaks).mockResolvedValue(breaks as never);
     vi.mocked(attendanceRepository.closeBreak).mockResolvedValue(1);
-    vi.mocked(attendanceRepository.clockOut).mockResolvedValue(record({ clockOutServerTime: at('2026-10-30T09:00:00.000Z') }) as never);
+    vi.mocked(attendanceRepository.clockOut).mockResolvedValue(
+      record({ clockOutServerTime: at('2026-10-30T09:00:00.000Z') }) as never,
+    );
 
     // A legacy client-sent break_minutes is ignored once real intervals exist.
     await attendanceService.clockOut(EMPLOYEE, { breakMinutes: 5 }, ACTOR);
@@ -291,37 +352,62 @@ describe('attendanceService.clockOut while on break', () => {
       }),
       txClient,
     );
-    expect(recordAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ATTENDANCE_BREAK_ENDED', entityId: BREAK_2 }));
-    expect(recordAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ATTENDANCE_CLOCKED_OUT' }));
+    expect(recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ATTENDANCE_BREAK_ENDED', entityId: BREAK_2 }),
+    );
+    expect(recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ATTENDANCE_CLOCKED_OUT' }),
+    );
   });
 
   it('a second, concurrent clock-out finds nothing open under the lock and gets 404 instead of overwriting the first', async () => {
-    vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValueOnce(record() as never).mockResolvedValueOnce(null);
+    vi.mocked(attendanceRepository.findActiveRecord)
+      .mockResolvedValueOnce(record() as never)
+      .mockResolvedValueOnce(null);
 
-    await expect(attendanceService.clockOut(EMPLOYEE, {}, ACTOR)).rejects.toMatchObject({ code: 'RECORD_NOT_FOUND', statusCode: 404 });
+    await expect(attendanceService.clockOut(EMPLOYEE, {}, ACTOR)).rejects.toMatchObject({
+      code: 'RECORD_NOT_FOUND',
+      statusCode: 404,
+    });
     expect(attendanceRepository.clockOut).not.toHaveBeenCalled();
   });
 
   it('overnight clock-out with an earlier break: durations across midnight are exact', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(at('2026-10-30T23:00:00.000Z')); // 07:00 Manila next day
-    vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(record({ clockInServerTime: at('2026-10-30T14:00:00.000Z') }) as never);
-    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([interval(BREAK_1, '2026-10-30T15:40:00.000Z', '2026-10-30T16:25:00.000Z')] as never);
-    vi.mocked(attendanceRepository.clockOut).mockResolvedValue(record({ clockOutServerTime: at('2026-10-30T23:00:00.000Z') }) as never);
+    vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(
+      record({ clockInServerTime: at('2026-10-30T14:00:00.000Z') }) as never,
+    );
+    vi.mocked(attendanceRepository.findBreaks).mockResolvedValue([
+      interval(BREAK_1, '2026-10-30T15:40:00.000Z', '2026-10-30T16:25:00.000Z'),
+    ] as never);
+    vi.mocked(attendanceRepository.clockOut).mockResolvedValue(
+      record({ clockOutServerTime: at('2026-10-30T23:00:00.000Z') }) as never,
+    );
 
     await attendanceService.clockOut(EMPLOYEE, {}, ACTOR);
 
     expect(attendanceRepository.closeBreak).not.toHaveBeenCalled();
-    expect(vi.mocked(attendanceRepository.clockOut).mock.calls[0]?.[1]).toMatchObject({ breakMinutes: 45, actualWorkMinutes: 495, overtimeMinutes: 15 });
+    expect(vi.mocked(attendanceRepository.clockOut).mock.calls[0]?.[1]).toMatchObject({
+      breakMinutes: 45,
+      actualWorkMinutes: 495,
+      overtimeMinutes: 15,
+    });
   });
 });
 
 describe('attendanceService.manualOverride with an open break', () => {
   it('refuses to correct a record whose break is still open (409 BREAK_IN_PROGRESS), writing nothing', async () => {
-    vi.mocked(attendanceRepository.findById).mockResolvedValue(record({ breaks: [interval(BREAK_1, '2026-10-30T04:00:00.000Z', null)] }) as never);
+    vi.mocked(attendanceRepository.findById).mockResolvedValue(
+      record({ breaks: [interval(BREAK_1, '2026-10-30T04:00:00.000Z', null)] }) as never,
+    );
 
     await expect(
-      attendanceService.manualOverride(RECORD, { correctionReason: 'Fix the clock-in time please' }, { id: 'sup', role: 'supervisor' }),
+      attendanceService.manualOverride(
+        RECORD,
+        { correctionReason: 'Fix the clock-in time please' },
+        { id: 'sup', role: 'supervisor' },
+      ),
     ).rejects.toMatchObject({ code: 'BREAK_IN_PROGRESS', statusCode: 409 });
     expect(attendanceRepository.createOverride).not.toHaveBeenCalled();
     expect(attendanceRepository.softDelete).not.toHaveBeenCalled();
@@ -334,46 +420,102 @@ describe('attendanceService.manualOverride with an open break', () => {
 describe('attendanceService.manualOverride carries recorded break time', () => {
   const SUPERVISOR = { id: 'sup', role: 'supervisor' };
   beforeEach(() => {
-    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment' } as never);
+    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+      id: 'assignment',
+    } as never);
     // Only the arguments are asserted; the returned row just has to be a valid record.
-    vi.mocked(attendanceRepository.createOverride).mockResolvedValue(record({ originalRecordId: RECORD }) as never);
+    vi.mocked(attendanceRepository.createOverride).mockResolvedValue(
+      record({ originalRecordId: RECORD }) as never,
+    );
   });
 
   it('a forgotten clock-out with resumed breaks keeps their total (open record stores 0 until clock-out)', async () => {
-    const breaks = [interval(BREAK_1, '2026-10-30T03:00:00.000Z', '2026-10-30T03:45:00.000Z'), interval(BREAK_2, '2026-10-30T06:00:00.000Z', '2026-10-30T06:15:00.000Z')];
+    const breaks = [
+      interval(BREAK_1, '2026-10-30T03:00:00.000Z', '2026-10-30T03:45:00.000Z'),
+      interval(BREAK_2, '2026-10-30T06:00:00.000Z', '2026-10-30T06:15:00.000Z'),
+    ];
     vi.mocked(attendanceRepository.findById).mockResolvedValue(record({ breaks }) as never);
 
-    await attendanceService.manualOverride(RECORD, { correctionReason: 'forgot to clock out', clockOutServerTime: at('2026-10-30T09:00:00.000Z') }, SUPERVISOR);
+    await attendanceService.manualOverride(
+      RECORD,
+      {
+        correctionReason: 'forgot to clock out',
+        clockOutServerTime: at('2026-10-30T09:00:00.000Z'),
+      },
+      SUPERVISOR,
+    );
 
-    expect(vi.mocked(attendanceRepository.createOverride).mock.calls[0]?.[0]).toMatchObject({ breakMinutes: 60, actualWorkMinutes: 480 });
+    expect(vi.mocked(attendanceRepository.createOverride).mock.calls[0]?.[0]).toMatchObject({
+      breakMinutes: 60,
+      actualWorkMinutes: 480,
+    });
   });
 
   it('only the part of a break inside the corrected shift counts; an explicit break_minutes still wins', async () => {
     const breaks = [interval(BREAK_1, '2026-10-30T07:30:00.000Z', '2026-10-30T08:30:00.000Z')];
-    vi.mocked(attendanceRepository.findById).mockResolvedValue(record({ clockOutServerTime: at('2026-10-30T09:00:00.000Z'), breakMinutes: 60, breaks }) as never);
+    vi.mocked(attendanceRepository.findById).mockResolvedValue(
+      record({
+        clockOutServerTime: at('2026-10-30T09:00:00.000Z'),
+        breakMinutes: 60,
+        breaks,
+      }) as never,
+    );
 
-    await attendanceService.manualOverride(RECORD, { correctionReason: 'left at 16:00', clockOutServerTime: at('2026-10-30T08:00:00.000Z') }, SUPERVISOR);
-    expect(vi.mocked(attendanceRepository.createOverride).mock.calls[0]?.[0]).toMatchObject({ breakMinutes: 30 });
+    await attendanceService.manualOverride(
+      RECORD,
+      { correctionReason: 'left at 16:00', clockOutServerTime: at('2026-10-30T08:00:00.000Z') },
+      SUPERVISOR,
+    );
+    expect(vi.mocked(attendanceRepository.createOverride).mock.calls[0]?.[0]).toMatchObject({
+      breakMinutes: 30,
+    });
 
-    await attendanceService.manualOverride(RECORD, { correctionReason: 'break was 10 min', breakMinutes: 10 }, SUPERVISOR);
-    expect(vi.mocked(attendanceRepository.createOverride).mock.calls[1]?.[0]).toMatchObject({ breakMinutes: 10 });
+    await attendanceService.manualOverride(
+      RECORD,
+      { correctionReason: 'break was 10 min', breakMinutes: 10 },
+      SUPERVISOR,
+    );
+    expect(vi.mocked(attendanceRepository.createOverride).mock.calls[1]?.[0]).toMatchObject({
+      breakMinutes: 10,
+    });
   });
 
   it('a record without intervals keeps its stored legacy break_minutes', async () => {
-    vi.mocked(attendanceRepository.findById).mockResolvedValue(record({ clockOutServerTime: at('2026-10-30T09:00:00.000Z'), breakMinutes: 45 }) as never);
+    vi.mocked(attendanceRepository.findById).mockResolvedValue(
+      record({ clockOutServerTime: at('2026-10-30T09:00:00.000Z'), breakMinutes: 45 }) as never,
+    );
 
-    await attendanceService.manualOverride(RECORD, { correctionReason: 'fix clock-in', clockInServerTime: at('2026-10-30T00:30:00.000Z') }, SUPERVISOR);
+    await attendanceService.manualOverride(
+      RECORD,
+      { correctionReason: 'fix clock-in', clockInServerTime: at('2026-10-30T00:30:00.000Z') },
+      SUPERVISOR,
+    );
 
-    expect(vi.mocked(attendanceRepository.createOverride).mock.calls[0]?.[0]).toMatchObject({ breakMinutes: 45 });
+    expect(vi.mocked(attendanceRepository.createOverride).mock.calls[0]?.[0]).toMatchObject({
+      breakMinutes: 45,
+    });
   });
 });
 
 describe('attendanceService.getBranchSummary — On Break shown separately', () => {
   it('keeps on-break staff in clocked_in (KPI reconciliation) but marks them and counts them', async () => {
-    const employee = { firstName: 'Ana', lastName: 'Reyes', isActive: true, status: 'active', branchAssignments: [{ id: 'a' }] };
+    const employee = {
+      firstName: 'Ana',
+      lastName: 'Reyes',
+      isActive: true,
+      status: 'active',
+      branchAssignments: [{ id: 'a' }],
+    };
     vi.mocked(attendanceRepository.findSummaryRows).mockResolvedValue({
       open: [
-        { id: RECORD, employeeId: EMPLOYEE, clockInServerTime: at('2026-10-30T00:00:00.000Z'), clockInGpsStatus: 'within_radius', employee, breaks: [{ startedAt: at('2026-10-30T04:00:00.000Z') }] },
+        {
+          id: RECORD,
+          employeeId: EMPLOYEE,
+          clockInServerTime: at('2026-10-30T00:00:00.000Z'),
+          clockInGpsStatus: 'within_radius',
+          employee,
+          breaks: [{ startedAt: at('2026-10-30T04:00:00.000Z') }],
+        },
         {
           id: '1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7a8b',
           employeeId: '29071825-11f1-4ebe-b0fc-c58c091a320e',
@@ -386,12 +528,21 @@ describe('attendanceService.getBranchSummary — On Break shown separately', () 
       closedToday: [],
     } as never);
 
-    const summary = await attendanceService.getBranchSummary(BRANCH, at('2026-10-30T05:00:00.000Z'));
+    const summary = await attendanceService.getBranchSummary(
+      BRANCH,
+      at('2026-10-30T05:00:00.000Z'),
+    );
 
     expect(summary.clocked_in).toHaveLength(2);
     expect(summary.on_break_count).toBe(1);
-    expect(summary.clocked_in.find((r) => r.employee_name === 'Ana Reyes')).toMatchObject({ attendance_state: 'on_break', break_started_at: '2026-10-30T04:00:00.000Z' });
-    expect(summary.clocked_in.find((r) => r.employee_name === 'Ben Cruz')).toMatchObject({ attendance_state: 'working', break_started_at: null });
+    expect(summary.clocked_in.find((r) => r.employee_name === 'Ana Reyes')).toMatchObject({
+      attendance_state: 'on_break',
+      break_started_at: '2026-10-30T04:00:00.000Z',
+    });
+    expect(summary.clocked_in.find((r) => r.employee_name === 'Ben Cruz')).toMatchObject({
+      attendance_state: 'working',
+      break_started_at: null,
+    });
     expect(attendanceSummaryResponseSchema.safeParse(summary).success).toBe(true);
   });
 });

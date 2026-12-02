@@ -661,3 +661,22 @@
 @page {
   margin: 3mm;
 }
+
+@media print {
+  #payroll-print-area,
+  #payroll-print-area * {
+    visibility: visible;
+    color: black;
+  }
+  .payroll-print-dialog {
+    display: block !important;
+    overflow: visible !important;
+  }
+  #payroll-print-area {
+    padding: 10mm;
+  }
+  #payroll-print-area header,
+  #payroll-print-area dl > div {
+    break-inside: avoid;
+  }
+}

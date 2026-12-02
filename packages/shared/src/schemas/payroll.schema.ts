@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { manualOverrideSchema } from './attendance.schema.js';
 
 /**
  * POS-PERF-P52 — attendance-based payroll (basic time-based pay only).
@@ -40,8 +41,41 @@ const pesoString = z
   .regex(/^\d{1,9}(\.\d{1,2})?$/, 'Enter an amount like 75 or 75.50 (at most 2 decimals)');
 const reasonText = z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500);
 
+const positiveRate = pesoString.refine(
+  (value) => /[1-9]/.test(value),
+  'Enter a positive hourly rate',
+);
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const payrollNightPolicySchema = z
+  .discriminatedUnion('enabled', [
+    z.object({ enabled: z.literal(false) }),
+    z.object({
+      enabled: z.literal(true),
+      start: clockTime,
+      end: clockTime,
+      percent: pesoString,
+      basis: z.enum(['regular_rate', 'applied_rate']),
+    }),
+  ])
+  .refine(
+    (value) => !value.enabled || (value.start !== value.end && /[1-9]/.test(value.percent)),
+    'Choose distinct night hours and a positive percentage',
+  );
+export const payrollRestDayPolicySchema = z.object({
+  regular_percent: pesoString,
+  overtime_percent: pesoString,
+  night_includes_rest_premium: z.boolean(),
+});
+export type PayrollNightPolicy = z.infer<typeof payrollNightPolicySchema>;
+export type PayrollRestDayPolicy = z.infer<typeof payrollRestDayPolicySchema>;
+
 export const payrollPolicyInputSchema = z
   .object({
+    effective_from: dateKey.optional(),
+    regular_shift_minutes: z.number().int().min(1).max(1440).optional(),
+    default_overtime_rate: positiveRate.nullable().optional(),
+    night_policy: payrollNightPolicySchema.optional(),
+    rest_day_policy: payrollRestDayPolicySchema.optional(),
     timezone: z.string().trim().min(1).max(64),
     period_type: z.enum(PAYROLL_PERIOD_TYPES),
     semi_monthly_first_end_day: z.number().int().min(1).max(27).nullable().optional(),
@@ -52,17 +86,65 @@ export const payrollPolicyInputSchema = z
     change_reason: z.string().trim().max(500).optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.period_type === 'semi_monthly' && (value.semi_monthly_first_end_day ?? null) === null) {
-      ctx.addIssue({ code: 'custom', path: ['semi_monthly_first_end_day'], message: 'Choose the first cutoff day' });
+    if (
+      value.effective_from &&
+      (!value.regular_shift_minutes || !value.night_policy || !value.rest_day_policy)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['effective_from'],
+        message: 'Set regular hours, night differential and rest-day pay treatment',
+      });
+    }
+    if (
+      !value.effective_from &&
+      (value.regular_shift_minutes !== undefined ||
+        value.night_policy ||
+        value.rest_day_policy ||
+        value.default_overtime_rate !== undefined)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['effective_from'],
+        message: 'Choose an effective cutoff start',
+      });
+    }
+    if (
+      value.period_type === 'semi_monthly' &&
+      (value.semi_monthly_first_end_day ?? null) === null
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['semi_monthly_first_end_day'],
+        message: 'Choose the first cutoff day',
+      });
     }
     if (value.period_type === 'monthly' && (value.semi_monthly_first_end_day ?? null) !== null) {
-      ctx.addIssue({ code: 'custom', path: ['semi_monthly_first_end_day'], message: 'Monthly periods have no cutoff day' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['semi_monthly_first_end_day'],
+        message: 'Monthly periods have no cutoff day',
+      });
     }
-    if (value.break_treatment === 'paid_up_to_limit' && (value.paid_break_limit_minutes ?? null) === null) {
-      ctx.addIssue({ code: 'custom', path: ['paid_break_limit_minutes'], message: 'Enter the paid break minutes per shift' });
+    if (
+      value.break_treatment === 'paid_up_to_limit' &&
+      (value.paid_break_limit_minutes ?? null) === null
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['paid_break_limit_minutes'],
+        message: 'Enter the paid break minutes per shift',
+      });
     }
-    if (value.break_treatment !== 'paid_up_to_limit' && (value.paid_break_limit_minutes ?? null) !== null) {
-      ctx.addIssue({ code: 'custom', path: ['paid_break_limit_minutes'], message: 'Only used with "paid up to a limit"' });
+    if (
+      value.break_treatment !== 'paid_up_to_limit' &&
+      (value.paid_break_limit_minutes ?? null) !== null
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['paid_break_limit_minutes'],
+        message: 'Only used with "paid up to a limit"',
+      });
     }
   });
 
@@ -70,6 +152,7 @@ export const payRateCreateSchema = z.object({
   employee_id: z.uuid(),
   effective_from: dateKey,
   hourly_rate: pesoString,
+  overtime_rate: positiveRate.nullable().optional(),
   reason: reasonText,
   /** Newest live rate id the editor saw for this employee at this branch (null = none). Mismatch → 409 STALE_RATES. */
   expected_latest_rate_id: z.uuid().nullable(),
@@ -81,6 +164,7 @@ export const payRateVoidSchema = z.object({
 });
 
 export const payrollRunCreateSchema = z.object({
+  employee_id: z.uuid().optional(),
   period_start: dateKey,
   period_end: dateKey,
 });
@@ -106,7 +190,10 @@ export const payrollAdjustmentCreateSchema = z
     if (value.kind === 'deduction' && earning) {
       ctx.addIssue({ code: 'custom', path: ['category'], message: 'Choose a deduction category' });
     }
-    if (value.kind === 'deduction' && !(value.documentation_ref && value.documentation_ref.trim().length > 0)) {
+    if (
+      value.kind === 'deduction' &&
+      !(value.documentation_ref && value.documentation_ref.trim().length > 0)
+    ) {
       ctx.addIssue({
         code: 'custom',
         path: ['documentation_ref'],
@@ -120,6 +207,12 @@ export const payrollVoidSchema = z.object({ reason: reasonText });
 export const payrollResolutionCreateSchema = z.object({
   issue_key: z.string().min(1).max(200),
   note: reasonText,
+  decision: z.enum(['approve', 'reject']).optional(),
+  expected_fingerprint: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  approved_minutes: z.number().int().min(1).max(10080).optional(),
 });
 
 export const payrollFinalizeSchema = z.object({
@@ -152,6 +245,11 @@ export type PayrollFinalizeInput = z.infer<typeof payrollFinalizeSchema>;
 // ---------------------------------------------------------------------------
 
 export interface PayrollPolicyView {
+  effective_from?: string | null;
+  regular_shift_minutes?: number | null;
+  default_overtime_rate?: string | null;
+  night_policy?: PayrollNightPolicy | null;
+  rest_day_policy?: PayrollRestDayPolicy | null;
   version: number;
   timezone: string;
   period_type: PayrollPeriodType;
@@ -172,6 +270,7 @@ export interface PayrollSettingsResponse {
 }
 
 export interface PayRateView {
+  overtime_rate?: string | null;
   id: string;
   effective_from: string;
   hourly_rate: string;
@@ -205,6 +304,8 @@ export interface PayRatesResponse {
 export type PayrollIssueSeverity = 'blocking' | 'special_pay' | 'warning' | 'info';
 
 export interface PayrollIssue {
+  source_fingerprint?: string;
+  decision?: 'approve' | 'reject' | null;
   key: string;
   code: string;
   severity: PayrollIssueSeverity;
@@ -246,7 +347,8 @@ export interface PayrollShiftDetail {
   unpaid_break_ms: number;
   payable_ms: number;
   segments: PayrollSegmentDetail[];
-  corrected: { by: string | null; reason: string | null } | null;
+  source_version?: string;
+  corrected: { by: string | null; reason: string | null; at?: string } | null;
   note: string | null;
   issue_codes: string[];
 }
@@ -273,7 +375,22 @@ export interface PayrollAdjustmentView {
   void_reason: string | null;
 }
 
+export interface PayrollDayResult {
+  date: string;
+  worked_ms: number;
+  regular_ms: number;
+  overtime_ms: number;
+  approved_overtime_ms: number;
+  overtime_status: 'pending' | 'approve' | 'reject' | null;
+  rest_day: boolean;
+}
+
 export interface PayrollEmployeeResult {
+  days?: PayrollDayResult[];
+  overtime_lines?: PayrollRateLine[];
+  overtime_pay?: string;
+  night_pay?: string;
+  rest_day_pay?: string;
   employee_id: string;
   name: string;
   employee_code: string | null;
@@ -299,6 +416,7 @@ export interface PayrollTotals {
 }
 
 export interface PayrollRunSummary {
+  employee_id?: string | null;
   id: string;
   branch_id: string;
   period_start: string;
@@ -348,3 +466,110 @@ export interface PayrollPeriodsResponse {
   periods: PayrollPeriodOption[];
   runs: PayrollRunSummary[];
 }
+
+export const payrollRosterQuerySchema = payrollRunCreateSchema.omit({ employee_id: true }).extend({
+  status: z.enum(['active', 'inactive', 'deleted', 'all']).default('active'),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+});
+
+export type PayrollRosterQuery = z.infer<typeof payrollRosterQuerySchema>;
+
+export interface PayrollRosterRow {
+  employee_id: string;
+  name: string;
+  account_status: 'active' | 'inactive' | 'deleted';
+  has_attendance: boolean;
+  run_id: string | null;
+  status: 'draft' | 'finalized' | null;
+  revision_run_id: string | null;
+  needs_review: boolean;
+  calculated_total: string | null;
+  worked_ms: number | null;
+  regular_ms: number | null;
+  overtime_ms: number | null;
+}
+
+export interface PayrollRosterResponse {
+  rows: PayrollRosterRow[];
+  has_more: boolean;
+}
+
+export const payrollRestScheduleSchema = z.object({
+  employee_id: z.uuid(),
+  effective_from: dateKey,
+  weekdays: z
+    .array(z.number().int().min(0).max(6))
+    .max(7)
+    .refine((days) => new Set(days).size === days.length),
+  reason: reasonText,
+});
+
+export const payrollRestChangeSchema = z.object({
+  employee_id: z.uuid(),
+  date: dateKey,
+  rest_day: z.boolean(),
+});
+
+export const payrollRestRequestSchema = z.object({
+  changes: z
+    .array(payrollRestChangeSchema)
+    .min(1)
+    .max(4)
+    .refine(
+      (changes) =>
+        new Set(changes.map(({ employee_id, date }) => employee_id + ':' + date)).size ===
+        changes.length,
+      'Each employee and date can only occur once',
+    ),
+  reason: reasonText,
+});
+
+export const payrollRestDecisionSchema = z.object({
+  decision: z.enum(['approve', 'reject']),
+  reason: reasonText,
+});
+
+export type PayrollRestScheduleInput = z.infer<typeof payrollRestScheduleSchema>;
+export type PayrollRestRequestInput = z.infer<typeof payrollRestRequestSchema>;
+export type PayrollRestDecisionInput = z.infer<typeof payrollRestDecisionSchema>;
+
+export interface PayrollRestRequestView {
+  id: string;
+  changes: Array<z.infer<typeof payrollRestChangeSchema> & { original_rest_day: boolean }>;
+  reason: string;
+  requested_by: string;
+  requested_at: string;
+  decision: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_reason: string | null;
+}
+
+export const payrollReportQuerySchema = z.object({
+  branch_id: z.uuid().optional(),
+  from: dateKey.optional(),
+  to: dateKey.optional(),
+  status: z.enum(['finalized', 'superseded', 'draft']).default('finalized'),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  format: z.literal('csv').optional(),
+});
+
+export type PayrollReportQuery = z.infer<typeof payrollReportQuerySchema>;
+
+export interface PayrollReportRow {
+  run: PayrollRunSummary;
+  branch_name: string;
+  employee: PayrollEmployeeResult | null;
+  employee_name?: string | null;
+}
+
+export interface PayrollReportResponse {
+  rows: PayrollReportRow[];
+  has_more: boolean;
+  finalized_total: string | null;
+}
+
+export const payrollAttendancePreviewSchema = manualOverrideSchema.safeExtend({
+  expected_fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type PayrollAttendancePreviewInput = z.infer<typeof payrollAttendancePreviewSchema>;

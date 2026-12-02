@@ -109,10 +109,11 @@ interface DialogContentProps extends React.ComponentPropsWithoutRef<typeof Dialo
   size?: DialogSize;
 }
 
-type DialogSize = 'form' | 'standard' | 'confirm';
+type DialogSize = 'form' | 'standard' | 'confirm' | 'wide';
 
 const DIALOG_SIZE_CLASSES: Record<DialogSize, string> = {
   form: 'max-w-[68rem]',
+  wide: 'max-w-[74rem] max-h-[calc(100dvh-2rem)]',
   standard: 'max-w-[45rem]',
   confirm: 'max-w-[45rem]',
 };

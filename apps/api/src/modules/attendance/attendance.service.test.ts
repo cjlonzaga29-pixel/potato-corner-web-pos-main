@@ -22,6 +22,7 @@ vi.mock('./attendance.repository.js', () => ({
     clockIn: vi.fn(),
     clockOut: vi.fn(),
     createOverride: vi.fn(),
+    findCorrectionOverlap: vi.fn(),
     softDelete: vi.fn(),
     findByBranch: vi.fn(),
     findByEmployee: vi.fn(),
@@ -98,15 +99,32 @@ function staffUser(userId: string, branchId: string) {
 }
 
 function branchUser(branchId: string) {
-  return { user_id: randomUUID(), role: ROLES.BRANCH, email: 'branch@test.com', branch_ids: [branchId], ...IAT_EXP };
+  return {
+    user_id: randomUUID(),
+    role: ROLES.BRANCH,
+    email: 'branch@test.com',
+    branch_ids: [branchId],
+    ...IAT_EXP,
+  };
 }
 
 function supervisorUser(branchIds: string[] = []) {
-  return { user_id: randomUUID(), role: ROLES.SUPERVISOR, email: 'sup@test.com', branch_ids: branchIds, ...IAT_EXP };
+  return {
+    user_id: randomUUID(),
+    role: ROLES.SUPERVISOR,
+    email: 'sup@test.com',
+    branch_ids: branchIds,
+    ...IAT_EXP,
+  };
 }
 
 function superAdminUser() {
-  return { user_id: randomUUID(), role: ROLES.SUPER_ADMIN, email: 'admin@test.com', ...IAT_EXP } as const;
+  return {
+    user_id: randomUUID(),
+    role: ROLES.SUPER_ADMIN,
+    email: 'admin@test.com',
+    ...IAT_EXP,
+  } as const;
 }
 
 function decimal(value: number): { toNumber(): number } {
@@ -137,6 +155,7 @@ function attendanceRow(overrides: Partial<Record<string, unknown>> = {}) {
     originalRecordId: null,
     deletedAt: null,
     createdAt: new Date('2026-07-15T08:00:00.000Z'),
+    updatedAt: new Date('2026-07-15T08:00:00.000Z'),
     ...overrides,
   };
 }
@@ -228,7 +247,9 @@ beforeEach(() => {
 
 describe('attendanceService.clockIn', () => {
   it('creates the record when the employee is assigned to the branch and has no open record', async () => {
-    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
+    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+      id: 'assignment-1',
+    } as never);
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(null);
     vi.mocked(attendanceRepository.findBranchById).mockResolvedValue(branchRow() as never);
     vi.mocked(attendanceRepository.clockIn).mockResolvedValue(attendanceRow() as never);
@@ -241,22 +262,37 @@ describe('attendanceService.clockIn', () => {
     expect(result.id).toBe('record-1');
     expect(result.clock_in_gps_status).toBe('within_radius');
     expect(attendanceRepository.clockIn).toHaveBeenCalledWith(
-      expect.objectContaining({ employeeId: 'employee-1', branchId: 'branch-1', clockInGpsStatus: 'within_radius' }),
+      expect.objectContaining({
+        employeeId: 'employee-1',
+        branchId: 'branch-1',
+        clockInGpsStatus: 'within_radius',
+      }),
       expect.anything(),
     );
-    expect(recordAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ATTENDANCE_CLOCKED_IN', entityId: 'record-1' }));
+    expect(recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ATTENDANCE_CLOCKED_IN', entityId: 'record-1' }),
+    );
   });
 
   it('broadcasts ATTENDANCE_CLOCKED_IN to the branch room and Super Admin with a payload matching attendanceResponseSchema', async () => {
     const recordId = randomUUID();
     const employeeId = randomUUID();
     const branchId = randomUUID();
-    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
+    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+      id: 'assignment-1',
+    } as never);
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(null);
-    vi.mocked(attendanceRepository.findBranchById).mockResolvedValue(branchRow({ id: branchId }) as never);
-    vi.mocked(attendanceRepository.clockIn).mockResolvedValue(attendanceRow({ id: recordId, employeeId, branchId }) as never);
+    vi.mocked(attendanceRepository.findBranchById).mockResolvedValue(
+      branchRow({ id: branchId }) as never,
+    );
+    vi.mocked(attendanceRepository.clockIn).mockResolvedValue(
+      attendanceRow({ id: recordId, employeeId, branchId }) as never,
+    );
 
-    const result = await attendanceService.clockIn({ employeeId, branchId, gpsLat: 14.5995, gpsLng: 120.9842 }, STAFF);
+    const result = await attendanceService.clockIn(
+      { employeeId, branchId, gpsLat: 14.5995, gpsLng: 120.9842 },
+      STAFF,
+    );
 
     expect(notifyBranch).toHaveBeenCalledWith(branchId, 'attendance:clocked_in', result);
     expect(notifySuperAdmin).toHaveBeenCalledWith('attendance:clocked_in', result);
@@ -264,31 +300,51 @@ describe('attendanceService.clockIn', () => {
   });
 
   it('marks the clock-in outside_radius when the GPS coordinates are outside the branch geofence', async () => {
-    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
+    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+      id: 'assignment-1',
+    } as never);
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(null);
-    vi.mocked(attendanceRepository.findBranchById).mockResolvedValue(branchRow({ gpsRadiusMeters: 100 }) as never);
-    vi.mocked(attendanceRepository.clockIn).mockResolvedValue(attendanceRow({ clockInGpsStatus: 'outside_radius' }) as never);
+    vi.mocked(attendanceRepository.findBranchById).mockResolvedValue(
+      branchRow({ gpsRadiusMeters: 100 }) as never,
+    );
+    vi.mocked(attendanceRepository.clockIn).mockResolvedValue(
+      attendanceRow({ clockInGpsStatus: 'outside_radius' }) as never,
+    );
 
-    await attendanceService.clockIn({ employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 15.5, gpsLng: 121.5 }, STAFF);
+    await attendanceService.clockIn(
+      { employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 15.5, gpsLng: 121.5 },
+      STAFF,
+    );
 
-    expect(attendanceRepository.clockIn).toHaveBeenCalledWith(expect.objectContaining({ clockInGpsStatus: 'outside_radius' }), expect.anything());
+    expect(attendanceRepository.clockIn).toHaveBeenCalledWith(
+      expect.objectContaining({ clockInGpsStatus: 'outside_radius' }),
+      expect.anything(),
+    );
   });
 
   it('rejects with 403 EMPLOYEE_NOT_ASSIGNED_TO_BRANCH when the employee has no assignment at the branch', async () => {
     vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue(null);
 
     await expect(
-      attendanceService.clockIn({ employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 }, STAFF),
+      attendanceService.clockIn(
+        { employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 },
+        STAFF,
+      ),
     ).rejects.toMatchObject({ code: 'EMPLOYEE_NOT_ASSIGNED_TO_BRANCH', statusCode: 403 });
     expect(attendanceRepository.clockIn).not.toHaveBeenCalled();
   });
 
   it('rejects with 409 ALREADY_CLOCKED_IN when the employee already has an open record', async () => {
-    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
+    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+      id: 'assignment-1',
+    } as never);
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(attendanceRow() as never);
 
     await expect(
-      attendanceService.clockIn({ employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 }, STAFF),
+      attendanceService.clockIn(
+        { employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 },
+        STAFF,
+      ),
     ).rejects.toMatchObject({ code: 'ALREADY_CLOCKED_IN', statusCode: 409 });
     expect(attendanceRepository.clockIn).not.toHaveBeenCalled();
   });
@@ -298,28 +354,38 @@ describe('attendanceService.clockIn', () => {
   // advisory-lock + tx re-check that actually closes the race.
   describe('concurrency (Phase 8)', () => {
     it('takes the per-employee advisory lock inside a transaction before creating the record', async () => {
-      vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
+      vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+        id: 'assignment-1',
+      } as never);
       vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(null);
       vi.mocked(attendanceRepository.findBranchById).mockResolvedValue(branchRow() as never);
       vi.mocked(attendanceRepository.clockIn).mockResolvedValue(attendanceRow() as never);
 
-      await attendanceService.clockIn({ employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 }, STAFF);
+      await attendanceService.clockIn(
+        { employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 },
+        STAFF,
+      );
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       // The tx client is captured from clockIn's own 2nd argument — same
       // technique as cash.service.test.ts, since attendanceRepository is
       // fully mocked and doesn't otherwise expose which client it was
       // called through.
-      const tx = vi.mocked(attendanceRepository.clockIn).mock.calls[0]?.[1] as unknown as { $executeRaw: ReturnType<typeof vi.fn> };
+      const tx = vi.mocked(attendanceRepository.clockIn).mock.calls[0]?.[1] as unknown as {
+        $executeRaw: ReturnType<typeof vi.fn>;
+      };
       expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
       const lockCallOrder = vi.mocked(tx.$executeRaw).mock.invocationCallOrder[0] ?? -1;
-      const createCallOrder = vi.mocked(attendanceRepository.clockIn).mock.invocationCallOrder[0] ?? -1;
+      const createCallOrder =
+        vi.mocked(attendanceRepository.clockIn).mock.invocationCallOrder[0] ?? -1;
       expect(lockCallOrder).toBeGreaterThanOrEqual(0);
       expect(lockCallOrder).toBeLessThan(createCallOrder);
     });
 
     it('re-checks for an active record through the SAME tx client after the lock is acquired, and refuses to create a second row even if the pre-lock check raced past', async () => {
-      vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
+      vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+        id: 'assignment-1',
+      } as never);
       vi.mocked(attendanceRepository.findBranchById).mockResolvedValue(branchRow() as never);
       // First call: the optimistic pre-lock check (no active record yet).
       // Second call: the re-check inside the locked transaction — a
@@ -330,7 +396,10 @@ describe('attendanceService.clockIn', () => {
         .mockResolvedValueOnce(attendanceRow() as never);
 
       await expect(
-        attendanceService.clockIn({ employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 }, STAFF),
+        attendanceService.clockIn(
+          { employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 },
+          STAFF,
+        ),
       ).rejects.toMatchObject({ code: 'ALREADY_CLOCKED_IN', statusCode: 409 });
 
       expect(attendanceRepository.findActiveRecord).toHaveBeenCalledTimes(2);
@@ -338,7 +407,9 @@ describe('attendanceService.clockIn', () => {
     });
 
     it('only one of two "simultaneous" clock-in attempts creates a row — the second observes the first through the re-check', async () => {
-      vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
+      vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+        id: 'assignment-1',
+      } as never);
       vi.mocked(attendanceRepository.findBranchById).mockResolvedValue(branchRow() as never);
       // Both callers pass the optimistic pre-lock check (findActiveRecord ->
       // null) before either has committed. The advisory lock itself is what
@@ -348,7 +419,9 @@ describe('attendanceService.clockIn', () => {
       // pg_advisory_xact_lock provides for real against Postgres.
       let queue: Promise<unknown> = Promise.resolve();
       const txClient = { $executeRaw: vi.fn().mockResolvedValue(undefined) };
-      vi.mocked(prisma.$transaction).mockImplementation(((callback: (tx: unknown) => Promise<unknown>) => {
+      vi.mocked(prisma.$transaction).mockImplementation(((
+        callback: (tx: unknown) => Promise<unknown>,
+      ) => {
         const run = () => callback(txClient);
         const scheduled = queue.then(run, run);
         queue = scheduled.catch(() => undefined);
@@ -356,31 +429,48 @@ describe('attendanceService.clockIn', () => {
       }) as never);
 
       let committedRecord: unknown = null;
-      vi.mocked(attendanceRepository.findActiveRecord).mockImplementation((async () => committedRecord) as never);
+      vi.mocked(attendanceRepository.findActiveRecord).mockImplementation(
+        (async () => committedRecord) as never,
+      );
       vi.mocked(attendanceRepository.clockIn).mockImplementation((async () => {
         committedRecord = attendanceRow();
         return committedRecord;
       }) as never);
 
-      const input = { employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 } as const;
-      const results = await Promise.allSettled([attendanceService.clockIn(input, STAFF), attendanceService.clockIn(input, STAFF)]);
+      const input = {
+        employeeId: 'employee-1',
+        branchId: 'branch-1',
+        gpsLat: 14.5995,
+        gpsLng: 120.9842,
+      } as const;
+      const results = await Promise.allSettled([
+        attendanceService.clockIn(input, STAFF),
+        attendanceService.clockIn(input, STAFF),
+      ]);
 
       const fulfilled = results.filter((r) => r.status === 'fulfilled');
       const rejected = results.filter((r) => r.status === 'rejected');
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
-      expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ code: 'ALREADY_CLOCKED_IN' });
+      expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+        code: 'ALREADY_CLOCKED_IN',
+      });
       expect(attendanceRepository.clockIn).toHaveBeenCalledTimes(1);
     });
   });
 
   it('rejects with 404 BRANCH_NOT_FOUND when the branch does not exist', async () => {
-    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
+    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+      id: 'assignment-1',
+    } as never);
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(null);
     vi.mocked(attendanceRepository.findBranchById).mockResolvedValue(null);
 
     await expect(
-      attendanceService.clockIn({ employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 }, STAFF),
+      attendanceService.clockIn(
+        { employeeId: 'employee-1', branchId: 'branch-1', gpsLat: 14.5995, gpsLng: 120.9842 },
+        STAFF,
+      ),
     ).rejects.toMatchObject({ code: 'BRANCH_NOT_FOUND', statusCode: 404 });
   });
 });
@@ -391,21 +481,35 @@ describe('attendanceService.clockOut', () => {
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(active as never);
     vi.mocked(cashRepository.findActiveShift).mockResolvedValue(shiftRow() as never);
     vi.mocked(cashRepository.findShiftById).mockResolvedValue(shiftRow() as never);
-    vi.mocked(cashRepository.closeAutoShift).mockResolvedValue(shiftRow({ status: 'closed' }) as never);
-    vi.mocked(attendanceRepository.clockOut).mockResolvedValue(attendanceRow({ clockOutServerTime: new Date() }) as never);
+    vi.mocked(cashRepository.closeAutoShift).mockResolvedValue(
+      shiftRow({ status: 'closed' }) as never,
+    );
+    vi.mocked(attendanceRepository.clockOut).mockResolvedValue(
+      attendanceRow({ clockOutServerTime: new Date() }) as never,
+    );
 
     await attendanceService.clockOut('employee-1', {}, STAFF);
 
     expect(cashRepository.findActiveShift).toHaveBeenCalledWith('employee-1', 'branch-1');
-    expect(cashRepository.closeAutoShift).toHaveBeenCalledWith('auto-shift-1', expect.objectContaining({ closedBy: STAFF.id }));
+    expect(cashRepository.closeAutoShift).toHaveBeenCalledWith(
+      'auto-shift-1',
+      expect.objectContaining({ closedBy: STAFF.id }),
+    );
     expect(attendanceRepository.clockOut).toHaveBeenCalled();
   });
 
   it('updates the open record with computed work/overtime minutes', async () => {
-    const active = attendanceRow({ clockInServerTime: new Date('2026-07-15T08:00:00.000Z'), breakMinutes: 60 });
+    const active = attendanceRow({
+      clockInServerTime: new Date('2026-07-15T08:00:00.000Z'),
+      breakMinutes: 60,
+    });
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(active as never);
     vi.mocked(attendanceRepository.clockOut).mockResolvedValue(
-      attendanceRow({ clockOutServerTime: new Date('2026-07-15T17:00:00.000Z'), actualWorkMinutes: 480, breakMinutes: 60 }) as never,
+      attendanceRow({
+        clockOutServerTime: new Date('2026-07-15T17:00:00.000Z'),
+        actualWorkMinutes: 480,
+        breakMinutes: 60,
+      }) as never,
     );
 
     const result = await attendanceService.clockOut('employee-1', {}, STAFF);
@@ -416,14 +520,22 @@ describe('attendanceService.clockOut', () => {
       expect.anything(),
     );
     expect(result.clock_out_server_time).not.toBeNull();
-    expect(recordAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ATTENDANCE_CLOCKED_OUT' }));
+    expect(recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ATTENDANCE_CLOCKED_OUT' }),
+    );
   });
 
   it('broadcasts ATTENDANCE_CLOCKED_OUT to the branch room and Super Admin with a payload matching attendanceResponseSchema', async () => {
     const recordId = randomUUID();
     const employeeId = randomUUID();
     const branchId = randomUUID();
-    const active = attendanceRow({ id: recordId, employeeId, branchId, clockInServerTime: new Date('2026-07-15T08:00:00.000Z'), breakMinutes: 60 });
+    const active = attendanceRow({
+      id: recordId,
+      employeeId,
+      branchId,
+      clockInServerTime: new Date('2026-07-15T08:00:00.000Z'),
+      breakMinutes: 60,
+    });
     vi.mocked(attendanceRepository.findActiveRecord).mockResolvedValue(active as never);
     vi.mocked(attendanceRepository.clockOut).mockResolvedValue(
       attendanceRow({
@@ -467,7 +579,10 @@ describe('attendanceService.clockOut', () => {
       } finally {
         vi.useRealTimers();
       }
-      return vi.mocked(attendanceRepository.clockOut).mock.calls.at(-1)?.[1] as { actualWorkMinutes: number; overtimeMinutes: number };
+      return vi.mocked(attendanceRepository.clockOut).mock.calls.at(-1)?.[1] as {
+        actualWorkMinutes: number;
+        overtimeMinutes: number;
+      };
     }
 
     it('default 8h threshold: exactly 8h worked → 0 OT', async () => {
@@ -531,11 +646,20 @@ describe('attendanceService.manualOverride', () => {
   it('creates a correction record and soft-deletes the original', async () => {
     const original = attendanceRow();
     vi.mocked(attendanceRepository.findById).mockResolvedValue(original as never);
-    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
+    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+      id: 'assignment-1',
+    } as never);
     vi.mocked(attendanceRepository.createOverride).mockResolvedValue(
-      attendanceRow({ id: 'record-2', status: 'corrected', correctedBy: 'supervisor-1', originalRecordId: 'record-1' }) as never,
+      attendanceRow({
+        id: 'record-2',
+        status: 'corrected',
+        correctedBy: 'supervisor-1',
+        originalRecordId: 'record-1',
+      }) as never,
     );
-    vi.mocked(attendanceRepository.softDelete).mockResolvedValue(attendanceRow({ deletedAt: new Date() }) as never);
+    vi.mocked(attendanceRepository.softDelete).mockResolvedValue(
+      attendanceRow({ deletedAt: new Date() }) as never,
+    );
 
     const result = await attendanceService.manualOverride(
       'record-1',
@@ -546,27 +670,47 @@ describe('attendanceService.manualOverride', () => {
     expect(result.id).toBe('record-2');
     expect(result.status).toBe('corrected');
     expect(attendanceRepository.createOverride).toHaveBeenCalledWith(
-      expect.objectContaining({ correctedBy: 'supervisor-1', correctionReason: 'Employee clocked in on the wrong device', originalRecordId: 'record-1' }),
+      expect.objectContaining({
+        correctedBy: 'supervisor-1',
+        correctionReason: 'Employee clocked in on the wrong device',
+        originalRecordId: 'record-1',
+      }),
+      expect.anything(),
+      undefined,
     );
-    expect(attendanceRepository.softDelete).toHaveBeenCalledWith('record-1');
-    expect(recordAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ATTENDANCE_CORRECTED' }));
-    expect(recordAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ATTENDANCE_ORIGINAL_SOFT_DELETED' }));
+    expect(attendanceRepository.softDelete).toHaveBeenCalledWith('record-1', expect.anything());
+    expect(recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ATTENDANCE_CORRECTED' }),
+    );
+    expect(recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ATTENDANCE_ORIGINAL_SOFT_DELETED' }),
+    );
   });
 
   it('rejects with 404 RECORD_NOT_FOUND for an unknown originalRecordId', async () => {
     vi.mocked(attendanceRepository.findById).mockResolvedValue(null);
 
     await expect(
-      attendanceService.manualOverride('missing-record', { correctionReason: 'Some correction reason' }, SUPERVISOR),
+      attendanceService.manualOverride(
+        'missing-record',
+        { correctionReason: 'Some correction reason' },
+        SUPERVISOR,
+      ),
     ).rejects.toMatchObject({ code: 'RECORD_NOT_FOUND', statusCode: 404 });
     expect(attendanceRepository.createOverride).not.toHaveBeenCalled();
   });
 
   it('rejects with 404 RECORD_NOT_FOUND when the original record is already soft-deleted', async () => {
-    vi.mocked(attendanceRepository.findById).mockResolvedValue(attendanceRow({ deletedAt: new Date() }) as never);
+    vi.mocked(attendanceRepository.findById).mockResolvedValue(
+      attendanceRow({ deletedAt: new Date() }) as never,
+    );
 
     await expect(
-      attendanceService.manualOverride('record-1', { correctionReason: 'Some correction reason' }, SUPERVISOR),
+      attendanceService.manualOverride(
+        'record-1',
+        { correctionReason: 'Some correction reason' },
+        SUPERVISOR,
+      ),
     ).rejects.toMatchObject({ code: 'RECORD_NOT_FOUND', statusCode: 404 });
   });
 
@@ -575,7 +719,11 @@ describe('attendanceService.manualOverride', () => {
     vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue(null);
 
     await expect(
-      attendanceService.manualOverride('record-1', { correctionReason: 'Some correction reason' }, SUPERVISOR),
+      attendanceService.manualOverride(
+        'record-1',
+        { correctionReason: 'Some correction reason' },
+        SUPERVISOR,
+      ),
     ).rejects.toMatchObject({ code: 'BRANCH_ACCESS_DENIED', statusCode: 403 });
     expect(attendanceRepository.createOverride).not.toHaveBeenCalled();
   });
@@ -586,13 +734,22 @@ describe('attendanceService.manualOverride', () => {
     vi.mocked(settingsService.getRegularShiftMinutes).mockResolvedValue(540);
     const original = attendanceRow({ clockInServerTime: new Date('2026-07-15T08:00:00.000Z') });
     vi.mocked(attendanceRepository.findById).mockResolvedValue(original as never);
-    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({ id: 'assignment-1' } as never);
-    vi.mocked(attendanceRepository.createOverride).mockResolvedValue(attendanceRow({ id: 'record-2' }) as never);
-    vi.mocked(attendanceRepository.softDelete).mockResolvedValue(attendanceRow({ deletedAt: new Date() }) as never);
+    vi.mocked(attendanceRepository.findBranchAssignment).mockResolvedValue({
+      id: 'assignment-1',
+    } as never);
+    vi.mocked(attendanceRepository.createOverride).mockResolvedValue(
+      attendanceRow({ id: 'record-2' }) as never,
+    );
+    vi.mocked(attendanceRepository.softDelete).mockResolvedValue(
+      attendanceRow({ deletedAt: new Date() }) as never,
+    );
 
     await attendanceService.manualOverride(
       'record-1',
-      { correctionReason: 'Corrected clock-out time', clockOutServerTime: new Date('2026-07-15T18:00:00.000Z') },
+      {
+        correctionReason: 'Corrected clock-out time',
+        clockOutServerTime: new Date('2026-07-15T18:00:00.000Z'),
+      },
       SUPERVISOR,
     );
 
@@ -600,6 +757,8 @@ describe('attendanceService.manualOverride', () => {
     // pre-P3D-P4 hardcoded-480 answer of 2h (120m).
     expect(attendanceRepository.createOverride).toHaveBeenCalledWith(
       expect.objectContaining({ actualWorkMinutes: 600, overtimeMinutes: 60 }),
+      expect.anything(),
+      undefined,
     );
   });
 });
@@ -616,7 +775,12 @@ describe('attendanceService.getByBranch', () => {
     vi.mocked(attendanceRepository.findByBranch).mockResolvedValue({
       records: [
         attendanceRow({
-          employee: { firstName: 'Juan', lastName: 'Dela Cruz', employeeId: 'PC-EMP-000001', status: 'active' },
+          employee: {
+            firstName: 'Juan',
+            lastName: 'Dela Cruz',
+            employeeId: 'PC-EMP-000001',
+            status: 'active',
+          },
         }),
       ],
       total: 1,
@@ -640,7 +804,11 @@ describe('attendanceService.getByBranch', () => {
 
     const result = await attendanceService.getByBranch('branch-1', { page: 1, limit: 25 });
 
-    expect(result.records[0]).toMatchObject({ employee_name: null, employee_code: null, employee_status: null });
+    expect(result.records[0]).toMatchObject({
+      employee_name: null,
+      employee_code: null,
+      employee_status: null,
+    });
   });
 });
 
@@ -657,7 +825,11 @@ describe('attendanceService.getByEmployee', () => {
   describe('staff', () => {
     it('reads their own attendance → 200', async () => {
       mockRecords();
-      const result = await attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, staffUser(EMPLOYEE_ID, BRANCH_1));
+      const result = await attendanceService.getByEmployee(
+        EMPLOYEE_ID,
+        FILTERS,
+        staffUser(EMPLOYEE_ID, BRANCH_1),
+      );
       expect(result).toEqual({ records: [], total: 0, page: 1, limit: 25 });
       expect(attendanceRepository.findByEmployee).toHaveBeenCalledWith(EMPLOYEE_ID, FILTERS);
     });
@@ -681,20 +853,31 @@ describe('attendanceService.getByEmployee', () => {
 
   describe('branch', () => {
     it('reads an employee assigned to its active branch → 200', async () => {
-      vi.mocked(attendanceRepository.findBranchAssignmentInBranches).mockResolvedValue({ id: 'assignment-1' } as never);
+      vi.mocked(attendanceRepository.findBranchAssignmentInBranches).mockResolvedValue({
+        id: 'assignment-1',
+      } as never);
       mockRecords();
 
-      const result = await attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, branchUser(BRANCH_1));
+      const result = await attendanceService.getByEmployee(
+        EMPLOYEE_ID,
+        FILTERS,
+        branchUser(BRANCH_1),
+      );
 
       expect(result).toEqual({ records: [], total: 0, page: 1, limit: 25 });
-      expect(attendanceRepository.findBranchAssignmentInBranches).toHaveBeenCalledWith(EMPLOYEE_ID, [BRANCH_1]);
+      expect(attendanceRepository.findBranchAssignmentInBranches).toHaveBeenCalledWith(
+        EMPLOYEE_ID,
+        [BRANCH_1],
+      );
       expect(attendanceRepository.findByEmployee).toHaveBeenCalledWith(EMPLOYEE_ID, FILTERS);
     });
 
     it('reads an employee assigned to another branch → 403 BRANCH_ACCESS_DENIED, no data fetched', async () => {
       vi.mocked(attendanceRepository.findBranchAssignmentInBranches).mockResolvedValue(null);
 
-      await expect(attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, branchUser(BRANCH_1))).rejects.toMatchObject({
+      await expect(
+        attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, branchUser(BRANCH_1)),
+      ).rejects.toMatchObject({
         code: 'BRANCH_ACCESS_DENIED',
         statusCode: 403,
       });
@@ -707,7 +890,9 @@ describe('attendanceService.getByEmployee', () => {
       // surfaces here as no match, same as "another branch".
       vi.mocked(attendanceRepository.findBranchAssignmentInBranches).mockResolvedValue(null);
 
-      await expect(attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, branchUser(BRANCH_1))).rejects.toMatchObject({
+      await expect(
+        attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, branchUser(BRANCH_1)),
+      ).rejects.toMatchObject({
         code: 'BRANCH_ACCESS_DENIED',
         statusCode: 403,
       });
@@ -718,20 +903,31 @@ describe('attendanceService.getByEmployee', () => {
   describe('supervisor', () => {
     it('reads an employee in an authorized (active) branch → 200', async () => {
       vi.mocked(branchesRepository.findAllActiveBranchIds).mockResolvedValue([BRANCH_1, BRANCH_2]);
-      vi.mocked(attendanceRepository.findBranchAssignmentInBranches).mockResolvedValue({ id: 'assignment-1' } as never);
+      vi.mocked(attendanceRepository.findBranchAssignmentInBranches).mockResolvedValue({
+        id: 'assignment-1',
+      } as never);
       mockRecords();
 
-      const result = await attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, supervisorUser([]));
+      const result = await attendanceService.getByEmployee(
+        EMPLOYEE_ID,
+        FILTERS,
+        supervisorUser([]),
+      );
 
       expect(result).toEqual({ records: [], total: 0, page: 1, limit: 25 });
-      expect(attendanceRepository.findBranchAssignmentInBranches).toHaveBeenCalledWith(EMPLOYEE_ID, [BRANCH_1, BRANCH_2]);
+      expect(attendanceRepository.findBranchAssignmentInBranches).toHaveBeenCalledWith(
+        EMPLOYEE_ID,
+        [BRANCH_1, BRANCH_2],
+      );
     });
 
     it('reads an employee outside every authorized branch → 403 BRANCH_ACCESS_DENIED, no data fetched', async () => {
       vi.mocked(branchesRepository.findAllActiveBranchIds).mockResolvedValue([BRANCH_2]);
       vi.mocked(attendanceRepository.findBranchAssignmentInBranches).mockResolvedValue(null);
 
-      await expect(attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, supervisorUser([]))).rejects.toMatchObject({
+      await expect(
+        attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, supervisorUser([])),
+      ).rejects.toMatchObject({
         code: 'BRANCH_ACCESS_DENIED',
         statusCode: 403,
       });
@@ -755,7 +951,11 @@ describe('attendanceService.getByEmployee', () => {
     it('an authorized request with no attendance records returns 200 with records: [] and total: 0', async () => {
       mockRecords([], 0);
 
-      const result = await attendanceService.getByEmployee(EMPLOYEE_ID, FILTERS, staffUser(EMPLOYEE_ID, BRANCH_1));
+      const result = await attendanceService.getByEmployee(
+        EMPLOYEE_ID,
+        FILTERS,
+        staffUser(EMPLOYEE_ID, BRANCH_1),
+      );
 
       expect(result).toEqual({ records: [], total: 0, page: 1, limit: 25 });
     });
@@ -763,7 +963,10 @@ describe('attendanceService.getByEmployee', () => {
 
   describe('security', () => {
     it('a denied request never reaches the repository, so no GPS/attendance data can be returned in the response', async () => {
-      const gpsRecord = attendanceRow({ clockInGpsLat: decimal(14.5995), clockInGpsLng: decimal(120.9842) });
+      const gpsRecord = attendanceRow({
+        clockInGpsLat: decimal(14.5995),
+        clockInGpsLng: decimal(120.9842),
+      });
       // Even if the repository *would* return GPS-bearing records, the
       // authorization check must short-circuit before it's ever called.
       mockRecords([gpsRecord], 1);

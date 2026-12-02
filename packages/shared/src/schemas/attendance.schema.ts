@@ -1,8 +1,16 @@
 import { z } from 'zod';
-import { GPS_STATUS, ATTENDANCE_STATUS, type GpsStatus, type AttendanceStatus } from '../constants/status.js';
+import {
+  GPS_STATUS,
+  ATTENDANCE_STATUS,
+  type GpsStatus,
+  type AttendanceStatus,
+} from '../constants/status.js';
 
 const gpsStatusValues = Object.values(GPS_STATUS) as [GpsStatus, ...GpsStatus[]];
-const attendanceStatusValues = Object.values(ATTENDANCE_STATUS) as [AttendanceStatus, ...AttendanceStatus[]];
+const attendanceStatusValues = Object.values(ATTENDANCE_STATUS) as [
+  AttendanceStatus,
+  ...AttendanceStatus[],
+];
 
 /**
  * employee_id is deliberately separate from the authenticated caller — a
@@ -39,13 +47,22 @@ export const breakActionSchema = z.object({
 });
 
 /** correction_reason is required and non-trivial — matches deactivateEmployeeSchema's reason length floor. */
-export const manualOverrideSchema = z.object({
-  original_record_id: z.uuid(),
-  correction_reason: z.string().min(10),
-  clock_in_server_time: z.iso.datetime().optional(),
-  clock_out_server_time: z.iso.datetime().nullable().optional(),
-  break_minutes: z.number().int().nonnegative().optional(),
-});
+export const manualOverrideSchema = z
+  .object({
+    original_record_id: z.uuid(),
+    expected_updated_at: z.iso.datetime().optional(),
+    correction_reason: z.string().min(10),
+    clock_in_server_time: z.iso.datetime().optional(),
+    clock_out_server_time: z.iso.datetime().nullable().optional(),
+    break_minutes: z.number().int().nonnegative().optional(),
+    break_intervals: z
+      .array(z.object({ started_at: z.iso.datetime(), ended_at: z.iso.datetime() }))
+      .max(48)
+      .optional(),
+  })
+  .refine((value) => value.break_minutes === undefined || value.break_intervals === undefined, {
+    message: 'Submit either break intervals or a legacy break total',
+  });
 
 /**
  * from/to accept either a bare Manila business date (YYYY-MM-DD, from a

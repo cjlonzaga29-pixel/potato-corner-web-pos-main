@@ -1,14 +1,27 @@
 import { Prisma } from '@prisma/client';
-import { ROLES, SOCKET_EVENTS, type AttendanceState, type AttendanceSummaryResponse, type JwtPayload } from '@potato-corner/shared';
+import { prepareAttendanceCorrection } from './attendance-correction.js';
+import {
+  ROLES,
+  SOCKET_EVENTS,
+  type AttendanceState,
+  type AttendanceSummaryResponse,
+  type JwtPayload,
+} from '@potato-corner/shared';
 import { attendanceRepository } from './attendance.repository.js';
-import { AttendanceError, type AttendanceListFilters, type ClockInData, type ClockOutData, type ManualOverrideData } from './attendance.types.js';
+import {
+  AttendanceError,
+  type AttendanceListFilters,
+  type ClockInData,
+  type ClockOutData,
+  type ManualOverrideData,
+} from './attendance.types.js';
 import { recordAuditLog } from '../../middleware/audit-log.js';
 import { notifyBranch, notifySuperAdmin } from '../../lib/notify.js';
 import { cashRepository } from '../cash/cash.repository.js';
 import { cashService } from '../cash/cash.service.js';
 import { getAccessibleBranchIds } from '../../lib/branch-access.js';
 import { prisma } from '../../lib/prisma.js';
-import { attendanceOpenSessionLockId } from '../../lib/pg-lock.js';
+import { attendanceOpenSessionLockId, payrollBranchLockId } from '../../lib/pg-lock.js';
 import { settingsService } from '../settings/settings.service.js';
 import { branchesRepository } from '../branches/branches.repository.js';
 import { dayBounds, manilaDateKey } from '../../lib/manila-time.js';
@@ -56,7 +69,12 @@ interface AttendanceRow {
   deletedAt: Date | null;
   createdAt: Date;
   /** Present only when the query included the relation (branch-scoped list reads) — see attendance.repository.ts findByBranch. */
-  employee?: { firstName: string; lastName: string; employeeId: string | null; status: string | null } | null;
+  employee?: {
+    firstName: string;
+    lastName: string;
+    employeeId: string | null;
+    status: string | null;
+  } | null;
   /** POS-PERF-P51 — present when the query included the breaks relation; a write that returns the bare row has none to show. */
   breaks?: BreakIntervalRow[];
 }
@@ -76,7 +94,9 @@ function toRadians(deg: number): number {
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const dLat = toRadians(lat2 - lat1);
   const dLng = toRadians(lng2 - lng1);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLng / 2) ** 2;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLng / 2) ** 2;
   return EARTH_RADIUS_METERS * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
@@ -88,7 +108,12 @@ function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number):
  */
 function resolveGpsStatus(branch: BranchRow, gpsLat: number, gpsLng: number): GpsStatus {
   if (branch.gpsLatitude === null || branch.gpsLongitude === null) return 'no_gps_data';
-  const distance = distanceMeters(gpsLat, gpsLng, branch.gpsLatitude.toNumber(), branch.gpsLongitude.toNumber());
+  const distance = distanceMeters(
+    gpsLat,
+    gpsLng,
+    branch.gpsLatitude.toNumber(),
+    branch.gpsLongitude.toNumber(),
+  );
   return distance <= branch.gpsRadiusMeters ? 'within_radius' : 'outside_radius';
 }
 
@@ -113,7 +138,10 @@ function resolveTimeFlag(serverTime: Date, deviceTime?: Date): boolean {
  * - Work = elapsed − break, floored at 0. No paid/unpaid break policy.
  */
 export function computeAttendanceTimes(
-  record: Pick<AttendanceRow, 'clockInServerTime' | 'clockOutServerTime' | 'breakMinutes' | 'breaks'>,
+  record: Pick<
+    AttendanceRow,
+    'clockInServerTime' | 'clockOutServerTime' | 'breakMinutes' | 'breaks'
+  >,
   now: Date,
 ): { state: AttendanceState; openBreakStartedAt: Date | null; breakMs: number; workMs: number } {
   const end = record.clockOutServerTime ?? now;
@@ -128,9 +156,16 @@ export function computeAttendanceTimes(
   } else {
     breakMs = record.breakMinutes * 60_000;
   }
-  const openBreak = record.clockOutServerTime === null ? (breaks.find((b) => b.endedAt === null) ?? null) : null;
-  const state: AttendanceState = record.clockOutServerTime !== null ? 'clocked_out' : openBreak ? 'on_break' : 'working';
-  return { state, openBreakStartedAt: openBreak?.startedAt ?? null, breakMs, workMs: Math.max(0, totalMs - breakMs) };
+  const openBreak =
+    record.clockOutServerTime === null ? (breaks.find((b) => b.endedAt === null) ?? null) : null;
+  const state: AttendanceState =
+    record.clockOutServerTime !== null ? 'clocked_out' : openBreak ? 'on_break' : 'working';
+  return {
+    state,
+    openBreakStartedAt: openBreak?.startedAt ?? null,
+    breakMs,
+    workMs: Math.max(0, totalMs - breakMs),
+  };
 }
 
 /**
@@ -139,17 +174,6 @@ export function computeAttendanceTimes(
  * intervals are only reachable here once every break has ended — see
  * manualOverride), otherwise its stored break_minutes.
  */
-function recordedBreakMinutes(record: Pick<AttendanceRow, 'breakMinutes' | 'breaks'>, clockIn: Date, clockOut: Date | null): number {
-  const breaks = record.breaks ?? [];
-  if (breaks.length === 0) return record.breakMinutes;
-  const breakMs = breaks.reduce((sum, b) => {
-    if (b.endedAt === null) return sum;
-    const start = Math.max(b.startedAt.getTime(), clockIn.getTime());
-    const end = Math.min(b.endedAt.getTime(), clockOut?.getTime() ?? b.endedAt.getTime());
-    return sum + Math.max(0, end - start);
-  }, 0);
-  return Math.round(breakMs / 60000);
-}
 
 /** Whichever is later — keeps a new timestamp from ever landing before one already recorded for this record (guards against clock differences between API instances). */
 function notBefore(candidate: Date, floor: Date | null | undefined): Date {
@@ -164,7 +188,9 @@ function toResponse(record: AttendanceRow, now: Date = new Date()) {
     // Only populated when the query joined the employee relation (see
     // attendance.repository.ts findByBranch) — null on writes/corrections,
     // which return the raw record without that include.
-    employee_name: record.employee ? `${record.employee.firstName} ${record.employee.lastName}` : null,
+    employee_name: record.employee
+      ? `${record.employee.firstName} ${record.employee.lastName}`
+      : null,
     employee_code: record.employee?.employeeId ?? null,
     employee_status: record.employee?.status ?? null,
     branch_id: record.branchId,
@@ -221,7 +247,11 @@ async function assertEmployeeAccess(requestingUser: JwtPayload, employeeId: stri
 
   if (requestingUser.role === ROLES.STAFF) {
     if (requestingUser.user_id !== employeeId) {
-      throw new AttendanceError('EMPLOYEE_ACCESS_DENIED', 'You may only view your own attendance', 403);
+      throw new AttendanceError(
+        'EMPLOYEE_ACCESS_DENIED',
+        'You may only view your own attendance',
+        403,
+      );
     }
     return;
   }
@@ -229,9 +259,16 @@ async function assertEmployeeAccess(requestingUser: JwtPayload, employeeId: stri
   const accessibleBranchIds = await getAccessibleBranchIds(requestingUser);
   if (accessibleBranchIds === 'all') return;
 
-  const assignment = await attendanceRepository.findBranchAssignmentInBranches(employeeId, accessibleBranchIds);
+  const assignment = await attendanceRepository.findBranchAssignmentInBranches(
+    employeeId,
+    accessibleBranchIds,
+  );
   if (!assignment) {
-    throw new AttendanceError('BRANCH_ACCESS_DENIED', "You do not have access to this employee's attendance", 403);
+    throw new AttendanceError(
+      'BRANCH_ACCESS_DENIED',
+      "You do not have access to this employee's attendance",
+      403,
+    );
   }
 }
 
@@ -241,14 +278,25 @@ async function assertEmployeeAccess(requestingUser: JwtPayload, employeeId: stri
  */
 export const attendanceService = {
   async clockIn(data: ClockInData, requester: ActorContext) {
-    const assignment = await attendanceRepository.findBranchAssignment(data.employeeId, data.branchId);
+    const assignment = await attendanceRepository.findBranchAssignment(
+      data.employeeId,
+      data.branchId,
+    );
     if (!assignment) {
-      throw new AttendanceError('EMPLOYEE_NOT_ASSIGNED_TO_BRANCH', 'Employee is not assigned to this branch', 403);
+      throw new AttendanceError(
+        'EMPLOYEE_NOT_ASSIGNED_TO_BRANCH',
+        'Employee is not assigned to this branch',
+        403,
+      );
     }
 
     const active = await attendanceRepository.findActiveRecord(data.employeeId);
     if (active) {
-      throw new AttendanceError('ALREADY_CLOCKED_IN', 'Employee already has an open attendance record', 409);
+      throw new AttendanceError(
+        'ALREADY_CLOCKED_IN',
+        'Employee already has an open attendance record',
+        409,
+      );
     }
 
     const branch = (await attendanceRepository.findBranchById(data.branchId)) as BranchRow | null;
@@ -271,7 +319,11 @@ export const attendanceService = {
 
       const lockedActive = await attendanceRepository.findActiveRecord(data.employeeId, tx);
       if (lockedActive) {
-        throw new AttendanceError('ALREADY_CLOCKED_IN', 'Employee already has an open attendance record', 409);
+        throw new AttendanceError(
+          'ALREADY_CLOCKED_IN',
+          'Employee already has an open attendance record',
+          409,
+        );
       }
 
       return attendanceRepository.clockIn(
@@ -316,9 +368,15 @@ export const attendanceService = {
   },
 
   async clockOut(employeeId: string, data: ClockOutData, requester: ActorContext) {
-    const active = (await attendanceRepository.findActiveRecord(employeeId)) as AttendanceRow | null;
+    const active = (await attendanceRepository.findActiveRecord(
+      employeeId,
+    )) as AttendanceRow | null;
     if (!active) {
-      throw new AttendanceError('RECORD_NOT_FOUND', 'No open attendance record found for this employee', 404);
+      throw new AttendanceError(
+        'RECORD_NOT_FOUND',
+        'No open attendance record found for this employee',
+        404,
+      );
     }
 
     // Phase 4-9 shift removal: clocking out no longer requires closing a POS
@@ -332,7 +390,10 @@ export const attendanceService = {
     }
 
     // POS-PERF-P40 — the branch's own Work Hours override when it has one, else the global policy.
-    const regularShiftMinutes = await settingsService.getRegularShiftMinutes(active.branchId);
+    const regularShiftMinutes = await settingsService.getRegularShiftMinutes(
+      active.branchId,
+      active.clockInServerTime,
+    );
 
     // POS-PERF-P51 — clock-out now runs under the same per-employee advisory
     // lock as clock-in and Start Break / Resume Work, re-reading the open
@@ -344,9 +405,16 @@ export const attendanceService = {
     let closedBreakId: string | null = null;
     const updated = (await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${attendanceOpenSessionLockId(employeeId)})`;
-      const locked = (await attendanceRepository.findActiveRecord(employeeId, tx)) as AttendanceRow | null;
+      const locked = (await attendanceRepository.findActiveRecord(
+        employeeId,
+        tx,
+      )) as AttendanceRow | null;
       if (!locked) {
-        throw new AttendanceError('RECORD_NOT_FOUND', 'No open attendance record found for this employee', 404);
+        throw new AttendanceError(
+          'RECORD_NOT_FOUND',
+          'No open attendance record found for this employee',
+          404,
+        );
       }
 
       const breaks = (await attendanceRepository.findBreaks(locked.id, tx)) as BreakIntervalRow[];
@@ -358,7 +426,11 @@ export const attendanceService = {
 
       const openBreak = breaks.find((b) => b.endedAt === null);
       if (openBreak) {
-        await attendanceRepository.closeBreak(openBreak.id, { endedAt: clockOutServerTime, endedBy: requester.id, endReason: 'clock_out' }, tx);
+        await attendanceRepository.closeBreak(
+          openBreak.id,
+          { endedAt: clockOutServerTime, endedBy: requester.id, endReason: 'clock_out' },
+          tx,
+        );
         openBreak.endedAt = clockOutServerTime;
         openBreak.endReason = 'clock_out';
         closedBreakId = openBreak.id;
@@ -369,13 +441,19 @@ export const attendanceService = {
       if (breaks.length > 0) {
         // Recorded intervals are authoritative — a client-sent break_minutes
         // is ignored once the server has real intervals for this record.
-        const times = computeAttendanceTimes({ ...locked, clockOutServerTime, breaks }, clockOutServerTime);
+        const times = computeAttendanceTimes(
+          { ...locked, clockOutServerTime, breaks },
+          clockOutServerTime,
+        );
         breakMinutes = Math.round(times.breakMs / 60000);
         actualWorkMinutes = Math.round(times.workMs / 60000);
       } else {
         // Unchanged pre-P51 behavior for a record with no intervals.
         breakMinutes = data.breakMinutes ?? locked.breakMinutes;
-        const totalMinutes = Math.max(0, Math.round((clockOutServerTime.getTime() - locked.clockInServerTime.getTime()) / 60000));
+        const totalMinutes = Math.max(
+          0,
+          Math.round((clockOutServerTime.getTime() - locked.clockInServerTime.getTime()) / 60000),
+        );
         actualWorkMinutes = Math.max(0, totalMinutes - breakMinutes);
       }
       const overtimeMinutes = Math.max(0, actualWorkMinutes - regularShiftMinutes);
@@ -403,7 +481,11 @@ export const attendanceService = {
         actorId: requester.id,
         actorRole: requester.role,
         branchId: updated.branchId,
-        afterState: { attendance_record_id: updated.id, ended_at: updated.clockOutServerTime?.toISOString() ?? null, end_reason: 'clock_out' },
+        afterState: {
+          attendance_record_id: updated.id,
+          ended_at: updated.clockOutServerTime?.toISOString() ?? null,
+          end_reason: 'clock_out',
+        },
       });
     }
 
@@ -440,9 +522,16 @@ export const attendanceService = {
     const { record, breakId } = await prisma
       .$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${attendanceOpenSessionLockId(employeeId)})`;
-        const active = (await attendanceRepository.findActiveRecord(employeeId, tx)) as AttendanceRow | null;
+        const active = (await attendanceRepository.findActiveRecord(
+          employeeId,
+          tx,
+        )) as AttendanceRow | null;
         if (!active || active.branchId !== branchId) {
-          throw new AttendanceError('NOT_CLOCKED_IN', 'You must be clocked in at this branch to start a break', 409);
+          throw new AttendanceError(
+            'NOT_CLOCKED_IN',
+            'You must be clocked in at this branch to start a break',
+            409,
+          );
         }
         const breaks = (await attendanceRepository.findBreaks(active.id, tx)) as BreakIntervalRow[];
         const open = breaks.find((b) => b.endedAt === null);
@@ -454,8 +543,14 @@ export const attendanceService = {
         }
         const lastEnded = breaks.at(-1)?.endedAt ?? null;
         const startedAt = notBefore(new Date(), notBefore(active.clockInServerTime, lastEnded));
-        const created = await attendanceRepository.createBreak({ attendanceRecordId: active.id, startedAt, startedBy: requester.id }, tx);
-        const withBreaks = (await attendanceRepository.findByIdWithBreaks(active.id, tx)) as AttendanceRow | null;
+        const created = await attendanceRepository.createBreak(
+          { attendanceRecordId: active.id, startedAt, startedBy: requester.id },
+          tx,
+        );
+        const withBreaks = (await attendanceRepository.findByIdWithBreaks(
+          active.id,
+          tx,
+        )) as AttendanceRow | null;
         return { record: withBreaks ?? active, breakId: created.id };
       })
       .catch((error: unknown) => {
@@ -473,7 +568,10 @@ export const attendanceService = {
       actorId: requester.id,
       actorRole: requester.role,
       branchId: record.branchId,
-      afterState: { attendance_record_id: record.id, started_at: response.current_break_started_at },
+      afterState: {
+        attendance_record_id: record.id,
+        started_at: response.current_break_started_at,
+      },
     });
     notifyBranch(record.branchId, SOCKET_EVENTS.ATTENDANCE_BREAK_STARTED, response);
     notifySuperAdmin(SOCKET_EVENTS.ATTENDANCE_BREAK_STARTED, response);
@@ -490,7 +588,10 @@ export const attendanceService = {
   async endBreak(employeeId: string, branchId: string, requester: ActorContext) {
     const { record, breakId } = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${attendanceOpenSessionLockId(employeeId)})`;
-      const active = (await attendanceRepository.findActiveRecord(employeeId, tx)) as AttendanceRow | null;
+      const active = (await attendanceRepository.findActiveRecord(
+        employeeId,
+        tx,
+      )) as AttendanceRow | null;
       if (!active || active.branchId !== branchId) {
         throw new AttendanceError('NOT_CLOCKED_IN', 'You are not clocked in at this branch', 409);
       }
@@ -500,11 +601,18 @@ export const attendanceService = {
         throw new AttendanceError('NOT_ON_BREAK', 'No break is in progress', 409);
       }
       const endedAt = notBefore(new Date(), open.startedAt);
-      const changed = await attendanceRepository.closeBreak(open.id, { endedAt, endedBy: requester.id, endReason: 'resumed' }, tx);
+      const changed = await attendanceRepository.closeBreak(
+        open.id,
+        { endedAt, endedBy: requester.id, endReason: 'resumed' },
+        tx,
+      );
       if (changed === 0) {
         throw new AttendanceError('NOT_ON_BREAK', 'No break is in progress', 409);
       }
-      const withBreaks = (await attendanceRepository.findByIdWithBreaks(active.id, tx)) as AttendanceRow | null;
+      const withBreaks = (await attendanceRepository.findByIdWithBreaks(
+        active.id,
+        tx,
+      )) as AttendanceRow | null;
       return { record: withBreaks ?? active, breakId: open.id };
     });
 
@@ -517,15 +625,24 @@ export const attendanceService = {
       actorId: requester.id,
       actorRole: requester.role,
       branchId: record.branchId,
-      afterState: { attendance_record_id: record.id, started_at: ended?.started_at ?? null, ended_at: ended?.ended_at ?? null, end_reason: 'resumed' },
+      afterState: {
+        attendance_record_id: record.id,
+        started_at: ended?.started_at ?? null,
+        ended_at: ended?.ended_at ?? null,
+        end_reason: 'resumed',
+      },
     });
     notifyBranch(record.branchId, SOCKET_EVENTS.ATTENDANCE_BREAK_ENDED, response);
     notifySuperAdmin(SOCKET_EVENTS.ATTENDANCE_BREAK_ENDED, response);
     return response;
   },
 
-  async manualOverride(originalRecordId: string, overrideData: ManualOverrideData, requester: ActorContext) {
-    const original = (await attendanceRepository.findById(originalRecordId)) as AttendanceRow | null;
+  async manualOverride(
+    originalRecordId: string,
+    overrideData: ManualOverrideData,
+    requester: ActorContext,
+  ) {
+    const original = await attendanceRepository.findById(originalRecordId);
     if (!original || original.deletedAt) {
       throw new AttendanceError('RECORD_NOT_FOUND', 'Attendance record not found', 404);
     }
@@ -536,52 +653,113 @@ export const attendanceService = {
     // put the employee back to "working", so the break must be ended (Resume
     // Work, or Clock Out) first. Corrections of closed records carry the
     // computed break_minutes over as before.
-    if (original.clockOutServerTime === null && (original.breaks ?? []).some((b) => b.endedAt === null)) {
-      throw new AttendanceError('BREAK_IN_PROGRESS', 'This employee is on break — end the break or clock out before correcting this record', 409);
+    if (
+      original.clockOutServerTime === null &&
+      (original.breaks ?? []).some((b) => b.endedAt === null)
+    ) {
+      throw new AttendanceError(
+        'BREAK_IN_PROGRESS',
+        'This employee is on break — end the break or clock out before correcting this record',
+        409,
+      );
     }
 
-    const assignment = await attendanceRepository.findBranchAssignment(requester.id, original.branchId);
+    const assignment = await attendanceRepository.findBranchAssignment(
+      requester.id,
+      original.branchId,
+    );
     if (!assignment) {
-      throw new AttendanceError('BRANCH_ACCESS_DENIED', "You are not assigned to this record's branch", 403);
+      throw new AttendanceError(
+        'BRANCH_ACCESS_DENIED',
+        "You are not assigned to this record's branch",
+        403,
+      );
     }
 
-    const clockInServerTime = overrideData.clockInServerTime ?? original.clockInServerTime;
-    const clockOutServerTime =
-      overrideData.clockOutServerTime !== undefined ? overrideData.clockOutServerTime : original.clockOutServerTime;
-    // POS-PERF-P54 — break_minutes is only written at clock-out, so a record
-    // corrected while still open ("forgot to clock out") holds 0 there even
-    // when it has recorded, resumed breaks. The correction has no intervals of
-    // its own, so carry the recorded intervals' total (within the corrected
-    // shift) — otherwise payroll would pay that break time as work.
-    const breakMinutes = overrideData.breakMinutes ?? recordedBreakMinutes(original, clockInServerTime, clockOutServerTime);
+    if (
+      overrideData.expectedUpdatedAt &&
+      new Date(overrideData.expectedUpdatedAt).getTime() !== original.updatedAt.getTime()
+    ) {
+      throw new AttendanceError(
+        'STALE_ATTENDANCE',
+        'Reload the current attendance record before saving a correction',
+        409,
+      );
+    }
+    const { clockInServerTime, clockOutServerTime, breakMinutes, intervals } =
+      prepareAttendanceCorrection(original, overrideData);
     const actualWorkMinutes = clockOutServerTime
-      ? Math.max(0, Math.round((clockOutServerTime.getTime() - clockInServerTime.getTime()) / 60000) - breakMinutes)
+      ? Math.max(
+          0,
+          Math.round((clockOutServerTime.getTime() - clockInServerTime.getTime()) / 60000) -
+            breakMinutes,
+        )
       : null;
-    const regularShiftMinutes = await settingsService.getRegularShiftMinutes(original.branchId);
-    const overtimeMinutes = actualWorkMinutes !== null ? Math.max(0, actualWorkMinutes - regularShiftMinutes) : 0;
-
-    const correction = (await attendanceRepository.createOverride({
-      employeeId: original.employeeId,
-      branchId: original.branchId,
+    const regularShiftMinutes = await settingsService.getRegularShiftMinutes(
+      original.branchId,
       clockInServerTime,
-      clockInDeviceTime: original.clockInDeviceTime,
-      clockInGpsLat: original.clockInGpsLat?.toNumber() ?? null,
-      clockInGpsLng: original.clockInGpsLng?.toNumber() ?? null,
-      clockInGpsStatus: original.clockInGpsStatus as GpsStatus,
-      clockInTimeFlag: original.clockInTimeFlag,
-      clockOutServerTime,
-      clockOutDeviceTime: original.clockOutDeviceTime,
-      clockOutGpsLat: original.clockOutGpsLat?.toNumber() ?? null,
-      clockOutGpsLng: original.clockOutGpsLng?.toNumber() ?? null,
-      breakMinutes,
-      actualWorkMinutes,
-      overtimeMinutes,
-      correctedBy: requester.id,
-      correctionReason: overrideData.correctionReason,
-      originalRecordId: original.id,
-    })) as AttendanceRow;
+    );
+    const overtimeMinutes =
+      actualWorkMinutes !== null ? Math.max(0, actualWorkMinutes - regularShiftMinutes) : 0;
 
-    await attendanceRepository.softDelete(original.id);
+    const correction = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${payrollBranchLockId(original.branchId)})`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${attendanceOpenSessionLockId(original.employeeId)})`;
+      const current = await attendanceRepository.findById(original.id, tx);
+      if (
+        !current ||
+        current.deletedAt ||
+        current.updatedAt.getTime() !== original.updatedAt.getTime() ||
+        JSON.stringify(current.breaks) !== JSON.stringify(original.breaks)
+      ) {
+        throw new AttendanceError(
+          'STALE_ATTENDANCE',
+          'Attendance changed while you were reviewing it',
+          409,
+        );
+      }
+      if (
+        await attendanceRepository.findCorrectionOverlap(
+          original.employeeId,
+          original.id,
+          clockInServerTime,
+          clockOutServerTime,
+          tx,
+        )
+      ) {
+        throw new AttendanceError(
+          'OVERLAPPING_ATTENDANCE',
+          'The proposed shift overlaps another attendance record',
+          422,
+        );
+      }
+      const corrected = (await attendanceRepository.createOverride(
+        {
+          employeeId: original.employeeId,
+          branchId: original.branchId,
+          clockInServerTime,
+          clockInDeviceTime: original.clockInDeviceTime,
+          clockInGpsLat: original.clockInGpsLat?.toNumber() ?? null,
+          clockInGpsLng: original.clockInGpsLng?.toNumber() ?? null,
+          clockInGpsStatus: original.clockInGpsStatus as GpsStatus,
+          clockInTimeFlag: original.clockInTimeFlag,
+          clockOutServerTime,
+          clockOutDeviceTime: original.clockOutDeviceTime,
+          clockOutGpsLat: original.clockOutGpsLat?.toNumber() ?? null,
+          clockOutGpsLng: original.clockOutGpsLng?.toNumber() ?? null,
+          breakMinutes,
+          actualWorkMinutes,
+          overtimeMinutes,
+          correctedBy: requester.id,
+          correctionReason: overrideData.correctionReason,
+          originalRecordId: original.id,
+        },
+        tx,
+        intervals.length ? intervals : undefined,
+      )) as AttendanceRow;
+      await attendanceRepository.softDelete(original.id, tx);
+      return corrected;
+    });
 
     const response = toResponse(correction);
     const originalResponse = toResponse(original);
@@ -621,11 +799,19 @@ export const attendanceService = {
    * figure record by record; it is null for closed records.
    */
   async getForAdmin(
-    filters: AttendanceListFilters & { branchId?: string; supervisorId?: string; openOnly?: boolean },
+    filters: AttendanceListFilters & {
+      branchId?: string;
+      supervisorId?: string;
+      openOnly?: boolean;
+    },
     requestingUser: JwtPayload,
   ) {
     if (requestingUser.role !== ROLES.SUPER_ADMIN) {
-      throw new AttendanceError('INSUFFICIENT_PERMISSIONS', 'Only Super Admin may view cross-branch attendance', 403);
+      throw new AttendanceError(
+        'INSUFFICIENT_PERMISSIONS',
+        'Only Super Admin may view cross-branch attendance',
+        403,
+      );
     }
 
     let branchIds: string[] | undefined = filters.branchId ? [filters.branchId] : undefined;
@@ -635,8 +821,14 @@ export const attendanceService = {
       if (!user || user.role !== ROLES.SUPERVISOR) {
         throw new AttendanceError('SUPERVISOR_NOT_FOUND', 'Supervisor not found', 404);
       }
-      const assigned = (await branchesRepository.getUserActiveBranches(user.id)).map((a) => a.branchId);
-      supervisor = { id: user.id, name: `${user.firstName} ${user.lastName}`.trim(), branch_ids: assigned };
+      const assigned = (await branchesRepository.getUserActiveBranches(user.id)).map(
+        (a) => a.branchId,
+      );
+      supervisor = {
+        id: user.id,
+        name: `${user.firstName} ${user.lastName}`.trim(),
+        branch_ids: assigned,
+      };
       branchIds = branchIds ? branchIds.filter((id) => assigned.includes(id)) : assigned;
     }
 
@@ -681,12 +873,22 @@ export const attendanceService = {
    * active + still assigned to this branch) so the panel and the Staff
    * Clocked In KPI can never disagree.
    */
-  async getBranchSummary(branchId: string, now: Date = new Date()): Promise<AttendanceSummaryResponse> {
+  async getBranchSummary(
+    branchId: string,
+    now: Date = new Date(),
+  ): Promise<AttendanceSummaryResponse> {
     const { dayStart, dayEnd } = dayBounds(now);
-    const { open, closedToday } = await attendanceRepository.findSummaryRows(branchId, dayStart, dayEnd);
+    const { open, closedToday } = await attendanceRepository.findSummaryRows(
+      branchId,
+      dayStart,
+      dayEnd,
+    );
 
     const working = open.filter(
-      (row) => row.employee.isActive && row.employee.status === 'active' && row.employee.branchAssignments.length > 0,
+      (row) =>
+        row.employee.isActive &&
+        row.employee.status === 'active' &&
+        row.employee.branchAssignments.length > 0,
     );
     const workingEmployeeIds = new Set(working.map((row) => row.employeeId));
 
@@ -695,7 +897,12 @@ export const attendanceService = {
     const seen = new Set<string>();
     const clockedOut: AttendanceSummaryResponse['clocked_out_today'] = [];
     for (const row of closedToday) {
-      if (!row.clockOutServerTime || seen.has(row.employeeId) || workingEmployeeIds.has(row.employeeId)) continue;
+      if (
+        !row.clockOutServerTime ||
+        seen.has(row.employeeId) ||
+        workingEmployeeIds.has(row.employeeId)
+      )
+        continue;
       seen.add(row.employeeId);
       clockedOut.push({
         record_id: row.id,
@@ -727,7 +934,11 @@ export const attendanceService = {
     };
   },
 
-  async getByEmployee(employeeId: string, filters: AttendanceListFilters, requestingUser: JwtPayload) {
+  async getByEmployee(
+    employeeId: string,
+    filters: AttendanceListFilters,
+    requestingUser: JwtPayload,
+  ) {
     await assertEmployeeAccess(requestingUser, employeeId);
     const { records, total } = await attendanceRepository.findByEmployee(employeeId, filters);
     return toListResponse(records as AttendanceRow[], total, filters.page, filters.limit);

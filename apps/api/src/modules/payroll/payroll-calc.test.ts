@@ -308,3 +308,43 @@ describe('calculatePayroll', () => {
     expect(d.fingerprint).not.toBe(a.fingerprint);
   });
 });
+
+it('keeps actual worked time separate from paid breaks across multiple shifts on one workday', () => {
+  const result = calculatePayroll(
+    input({
+      policy: { version: 1, timezone: TZ, breakTreatment: 'paid', paidBreakLimitMinutes: null },
+      workflow: {
+        defaultOvertimeRate: '120.00',
+        restDates: new Set(),
+        night: { enabled: false },
+        rest: { regular_percent: '0', overtime_percent: '0', night_includes_rest_premium: false },
+      },
+      records: [
+        rec({
+          clockIn: mnl('2026-10-02 08:00'),
+          clockOut: mnl('2026-10-02 12:00'),
+          breaks: [
+            {
+              id: 'paid-break',
+              startedAt: mnl('2026-10-02 10:00'),
+              endedAt: mnl('2026-10-02 10:30'),
+            },
+          ],
+        }),
+        rec({ clockIn: mnl('2026-10-02 13:00'), clockOut: mnl('2026-10-02 17:35') }),
+      ],
+    }),
+  );
+  expect(result.employees[0]?.days).toEqual([
+    {
+      date: '2026-10-02',
+      worked_ms: 8 * H + 5 * M,
+      regular_ms: 8 * H,
+      overtime_ms: 35 * M,
+      approved_overtime_ms: 0,
+      overtime_status: 'pending',
+      rest_day: false,
+    },
+  ]);
+  expect(result.canFinalize).toBe(false);
+});

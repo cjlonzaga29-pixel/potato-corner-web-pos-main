@@ -1,7 +1,5 @@
-'use client';
+﻿import { PayrollReportsPage } from '@/components/payroll/payroll-reports-page';
 
-import { PayrollPage } from '@/components/payroll/payroll-page';
-
-export default function AdminPayrollPage() {
-  return <PayrollPage scope="admin" />;
+export default function Page() {
+  return <PayrollReportsPage scope="admin" />;
 }

@@ -6,7 +6,14 @@ import type { PayrollRunDetail } from '@potato-corner/shared';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { PayrollApiError, useFinalizePayroll } from '@/hooks/queries/use-payroll';
 import { formatPayrollDuration, formatPayrollPeriod, formatPeso } from '@/lib/payroll-format';
@@ -44,7 +51,9 @@ export function PayrollFinalizeDialog({ branchId, detail, open, onOpenChange }: 
         <DialogHeader>
           <DialogTitle>Finalize payroll</DialogTitle>
           <DialogDescription>
-            {detail.branch_name}, {formatPayrollPeriod(detail.period_start, detail.period_end)}. Finalizing stores these exact figures, the rates and policy used, and your name. Later attendance or rate changes will not alter it; corrections need a revision.
+            {detail.branch_name}, {formatPayrollPeriod(detail.period_start, detail.period_end)}.
+            Finalizing stores these exact figures, the rates and policy used, and your name. Later
+            attendance or rate changes will not alter it; corrections need a revision.
           </DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-2 gap-2 rounded-md border p-3 text-sm">
@@ -52,14 +61,30 @@ export function PayrollFinalizeDialog({ branchId, detail, open, onOpenChange }: 
           <dd className="text-right">{detail.employees.length}</dd>
           <dt className="text-muted-foreground">Payable time</dt>
           <dd className="text-right">{formatPayrollDuration(detail.totals.payable_ms)}</dd>
-          <dt className="text-muted-foreground">Basic pay</dt>
+          <dt className="text-muted-foreground">
+            {detail.employee_id ? 'Regular pay' : 'Basic pay'}
+          </dt>
           <dd className="text-right tabular-nums">{formatPeso(detail.totals.basic_pay)}</dd>
+          {detail.employee_id && detail.employees[0] && (
+            <>
+              <dt className="text-muted-foreground">Approved OT pay</dt>
+              <dd className="text-right">{formatPeso(detail.employees[0].overtime_pay)}</dd>
+              <dt className="text-muted-foreground">Rest-day pay</dt>
+              <dd className="text-right">{formatPeso(detail.employees[0].rest_day_pay)}</dd>
+              <dt className="text-muted-foreground">Night differential</dt>
+              <dd className="text-right">{formatPeso(detail.employees[0].night_pay)}</dd>
+            </>
+          )}
           <dt className="text-muted-foreground">Earnings adjustments</dt>
-          <dd className="text-right tabular-nums">{formatPeso(detail.totals.earnings_adjustments)}</dd>
+          <dd className="text-right tabular-nums">
+            {formatPeso(detail.totals.earnings_adjustments)}
+          </dd>
           <dt className="text-muted-foreground">Deductions</dt>
           <dd className="text-right tabular-nums">{formatPeso(detail.totals.deductions)}</dd>
           <dt className="font-medium">{detail.total_label}</dt>
-          <dd className="text-right font-semibold tabular-nums">{formatPeso(detail.totals.calculated_total)}</dd>
+          <dd className="text-right font-semibold tabular-nums">
+            {formatPeso(detail.totals.calculated_total)}
+          </dd>
         </dl>
 
         {problem && (
@@ -70,9 +95,16 @@ export function PayrollFinalizeDialog({ branchId, detail, open, onOpenChange }: 
         )}
 
         <div className="flex items-start gap-3 rounded-md border p-3">
-          <Checkbox id="payroll-ack" checked={acknowledged} onCheckedChange={(v) => setAcknowledged(v === true)} className="mt-0.5" />
+          <Checkbox
+            id="payroll-ack"
+            checked={acknowledged}
+            onCheckedChange={(v) => setAcknowledged(v === true)}
+            className="mt-0.5"
+          />
           <Label htmlFor="payroll-ack" className="text-sm font-normal leading-snug">
-            I reviewed these figures{warnings > 0 ? ` and the ${warnings} warning${warnings === 1 ? '' : 's'} listed` : ''}. I understand this is basic time-based pay and does <strong>not</strong> include: {detail.exclusions.join('; ')}.
+            I reviewed these figures
+            {warnings > 0 ? ` and the ${warnings} warning${warnings === 1 ? '' : 's'} listed` : ''}.
+            The following items are excluded: {detail.exclusions.join('; ')}.
           </Label>
         </div>
 
@@ -92,7 +124,9 @@ export function PayrollFinalizeDialog({ branchId, detail, open, onOpenChange }: 
                   onError: (error) => {
                     if (error instanceof PayrollApiError && error.code === 'STALE_PREVIEW') {
                       setAcknowledged(false);
-                      setProblem('The figures changed after you opened this payroll (attendance, rates, settings or adjustments). The page now shows the updated figures — review them, then finalize again.');
+                      setProblem(
+                        'The figures changed after you opened this payroll (attendance, rates, settings or adjustments). The page now shows the updated figures — review them, then finalize again.',
+                      );
                     } else {
                       setProblem(error.message);
                     }
@@ -101,7 +135,9 @@ export function PayrollFinalizeDialog({ branchId, detail, open, onOpenChange }: 
               );
             }}
           >
-            {finalize.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+            {finalize.isPending && (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+            )}
             Finalize
           </Button>
         </DialogFooter>

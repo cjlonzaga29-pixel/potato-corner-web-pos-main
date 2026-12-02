@@ -1,3 +1,5 @@
+import { payrollRepository } from '../payroll/payroll.repository.js';
+import { businessDateKey } from '../payroll/payroll-time.js';
 import {
   type JwtPayload,
   type NotificationPreferences,
@@ -664,7 +666,25 @@ export const settingsService = {
    * back to DEFAULT_WORK_HOURS_POLICY (480 minutes) on a missing row, same
    * fallback semantics as getWorkHoursPolicy.
    */
-  async getRegularShiftMinutes(branchId?: string): Promise<number> {
+  async getRegularShiftMinutes(
+    branchId?: string,
+    at = new Date(),
+    legacyOnly = false,
+  ): Promise<number> {
+    if (branchId && !legacyOnly) {
+      const latest = await payrollRepository.findEffectivePolicy(
+        branchId,
+        payrollRepository.dateOnly('9999-12-31'),
+      );
+      if (latest) {
+        const date = payrollRepository.dateOnly(businessDateKey(at, latest.timezone));
+        const policy =
+          latest.effectiveFrom && latest.effectiveFrom <= date
+            ? latest
+            : await payrollRepository.findEffectivePolicy(branchId, date);
+        if (policy?.regularShiftMinutes != null) return policy.regularShiftMinutes;
+      }
+    }
     if (branchId) {
       const effective = await settingsService.getBranchWorkHours(branchId);
       return Math.round(effective.regularHours * 60);

@@ -81,8 +81,14 @@ export function startOfBusinessDate(dateKey: string, timeZone: string): Date {
 }
 
 /** Local wall-clock hour `hour` (0–24) on `dateKey`, as a UTC instant. */
-export function businessTime(dateKey: string, hour: number, timeZone: string): Date {
-  return new Date(startOfBusinessDate(dateKey, timeZone).getTime() + hour * 3_600_000);
+export function businessTime(dateKey: string, hour: number, timeZone: string, minute = 0): Date {
+  const wall = Date.parse(`${dateKey}T00:00:00.000Z`) + (hour * 60 + minute) * 60_000;
+  const offsets = new Set(
+    [wall - 86_400_000, wall, wall + 86_400_000].map((t) => offsetMs(new Date(t), timeZone)),
+  );
+  const candidates = [...offsets].map((offset) => wall - offset).sort((a, b) => a - b);
+  const exact = candidates.find((t) => t + offsetMs(new Date(t), timeZone) === wall);
+  return new Date(exact ?? Math.max(...candidates));
 }
 
 export function addDays(dateKey: string, days: number): string {

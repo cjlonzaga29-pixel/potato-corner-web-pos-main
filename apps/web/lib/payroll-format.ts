@@ -109,3 +109,15 @@ export const ADJUSTMENT_CATEGORY_LABELS: Record<string, string> = {
 
 /** Common choices offered in the timezone picker; the API accepts any valid IANA zone. */
 export const PAYROLL_TIMEZONE_SUGGESTIONS = ['Asia/Manila', 'Asia/Singapore', 'Asia/Hong_Kong', 'Asia/Tokyo', 'UTC'] as const;
+
+export function formatWorkDuration(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = seconds % 60;
+  return (
+    [hours ? hours + 'h' : '', minutes ? minutes + 'm' : '', remainder ? remainder + 's' : '']
+      .filter(Boolean)
+      .join(' ') || '0m'
+  );
+}

@@ -1,7 +1,5 @@
-'use client';
+﻿import { SupervisorPayrollPage } from '@/components/payroll/supervisor-payroll-page';
 
-import { PayrollPage } from '@/components/payroll/payroll-page';
-
-export default function SupervisorPayrollPage() {
-  return <PayrollPage scope="supervisor" />;
+export default function Page() {
+  return <SupervisorPayrollPage />;
 }

@@ -21,8 +21,10 @@ export interface ClockOutData {
 
 export interface ManualOverrideData {
   correctionReason: string;
+  expectedUpdatedAt?: string;
   clockInServerTime?: Date;
   clockOutServerTime?: Date | null;
+  breakIntervals?: Array<{ startedAt: Date; endedAt: Date }>;
   breakMinutes?: number;
 }
 

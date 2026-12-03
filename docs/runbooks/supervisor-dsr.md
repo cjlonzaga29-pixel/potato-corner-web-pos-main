@@ -71,9 +71,9 @@ Run the following sequentially from the workspace root. The harness uses loopbac
 
 ```powershell
 node packages/shared/node_modules/typescript/bin/tsc -p packages/shared/tsconfig.json
-node apps/api/scripts/verify-dsr-local.cjs --build-web
+node apps/api/scripts/verify-dsr-local.mjs --build-web
 node apps/api/node_modules/typescript/bin/tsc -p apps/api/tsconfig.json
-node apps/api/scripts/verify-dsr-local.cjs --browser --regression
+node apps/api/scripts/verify-dsr-local.mjs --browser --regression
 ```
 
 The browser check serves the production Webpack build through next start and imports the compiled Express app. Windows defaults to installed Edge. Set DSR_BROWSER_CHANNEL to use another local browser. For offline Webpack verification, DSR_INTER_FONT can point at a cached Inter Latin variable font file.

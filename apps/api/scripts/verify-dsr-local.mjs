@@ -1,11 +1,13 @@
 // Run from any directory. Both the production Webpack build and browser fixture use loopback.
-const { generateKeyPairSync, randomBytes } = require('node:crypto');
-const { spawn } = require('node:child_process');
-const { mkdirSync, realpathSync, createWriteStream, copyFileSync, writeFileSync } = require('node:fs');
-const { createInterface } = require('node:readline');
-const path = require('node:path');
+import { spawn } from 'node:child_process';
+import { error as reportError } from 'node:console';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { copyFileSync, createWriteStream, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { createInterface } from 'node:readline';
 
-const root = path.resolve(__dirname, '../../..');
+const root = path.resolve(import.meta.dirname, '../../..');
 const api = path.join(root, 'apps', 'api');
 const web = path.join(root, 'apps', 'web');
 const build = process.argv.includes('--build-web');
@@ -81,5 +83,5 @@ for (const stream of [child.stdout, child.stderr]) {
     process.stdout.write(`${safe}\n`);
   });
 }
-child.on('error', (error) => { console.error(error.code); process.exitCode = 1; });
+child.on('error', (error) => { reportError(error.code); process.exitCode = 1; });
 child.on('close', (code) => { log.end(); process.exitCode = code ?? 1; });

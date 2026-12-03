@@ -9,6 +9,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { hash } from 'bcryptjs';
 import type { DsrDate, DsrDetail, DsrForm } from '@potato-corner/shared';
 import { app } from '../../app.js';
+import { config } from '../../config/index.js';
 import { prisma } from '../../lib/prisma.js';
 import { pdfRenderPool } from '../../lib/reports/pdf-render-pool.js';
 import { generateStaffToken, generateSupervisorToken, generateSuperAdminToken } from '../../test-utils/auth-tokens.js';
@@ -121,7 +122,8 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         paymentMethod: method, totalAmount: amount, subtotal: amount + 5, discountAmount: 5, vatAmount: 0, createdAt: at(createdAt),
         voidedAt: status === 'voided' ? at('2026-11-24T09:00:00.000Z') : null,
         refundedAt: status === 'refunded' ? at('2026-11-24T08:00:00.000Z') : null,
-        items: { create: [{ productId: product.id, productVariantId: variant.id, productNameSnapshot: 'Flavored Fries', variantNameSnapshot: 'Large', unitPriceSnapshot: amount + 5, lineTotal: amount + 5, quantity: 1 }] },
+        items: { create: [{ productId: product.id, productVariantId: variant.id, productNameSnapshot: 'Flavored Fries',
+          variantNameSnapshot: 'Large', unitPriceSnapshot: amount + 5, lineTotal: amount + 5, quantity: 1, deductionSnapshot: [] }] },
       } });
     }
     await sale('cash', 64, '2026-11-23T16:00:00.000Z');
@@ -328,9 +330,13 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
 
   it('exports selected saved values and preserves the old version after revision', async () => {
     await prisma.product.update({ where: { id: productId }, data: { name: 'Renamed product' } });
+    const deletionEnabled = config.productPermanentDeleteEnabled;
+    config.productPermanentDeleteEnabled = true;
     const deletedProduct = await fetch(`${base}/api/products/${productId}`, {
       method: 'DELETE', headers: { Authorization: `Bearer ${supervisorToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ confirm: 'PERMANENTLY_DELETE' }),
+    }).finally(() => {
+      config.productPermanentDeleteEnabled = deletionEnabled;
     });
     expect(deletedProduct.status, deletedProduct.ok ? undefined : await deletedProduct.text()).toBe(200);
     expect(await prisma.product.findUnique({ where: { id: productId } })).toBeNull();
@@ -431,12 +437,13 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await page.screenshot({ path: path.join(evidenceDir, 'completed-dates.png') });
         await dateButton.click();
         const dialog = page.getByRole('dialog');
+        const summary = dialog.getByRole('table', { name: 'Sales and expenses summary' });
         await dialog.getByRole('button', { name: 'Start new version' }).click();
         await dialog.getByLabel('Report field').selectOption('gcash');
         await dialog.getByLabel('Corrected value').fill('215.50');
         await dialog.getByLabel('Correction reason').fill('Verified with the synthetic collection worksheet.');
         await dialog.getByRole('button', { name: 'Save correction' }).click();
-        await dialog.getByText('279.50', { exact: true }).waitFor();
+        await summary.getByText('279.50', { exact: true }).waitFor();
         const browserExpense = await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'miscellaneous', amount: 4, incurredAt: at(`${day}T12:00:00Z`) } });
         const collected = await prisma.transaction.findFirstOrThrow({ where: { branchId, paymentMethod: 'gcash', totalAmount: 75 } });
         await prisma.transaction.update({ where: { id: collected.id }, data: { totalAmount: 76, subtotal: 81 } });
@@ -459,7 +466,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dialog.getByLabel('Reported quantity').fill('2');
         await dialog.getByLabel('Manual row reason').fill('Synthetic adjustment');
         await dialog.getByRole('button', { name: 'Add manual row' }).click();
-        await dialog.getByText('Fixture manual annotation', { exact: false }).first().waitFor();
+        await dialog.getByRole('region', { name: 'Scrollable DSR paper form' }).getByText('Fixture manual annotation', { exact: false }).waitFor();
         await dialog.evaluate((element) => Reflect.set(element, 'scrollTop', 0));
         await dialog.screenshot({ path: path.join(evidenceDir, 'report-modal-draft.png') });
         await dialog.getByRole('button', { name: 'Finalize version 3' }).click();
@@ -473,7 +480,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         expect(content).toContain('279.50');
         expect(content).toContain('1220.25');
         await dialog.getByLabel('Report version').selectOption('1');
-        await dialog.getByText('139.00', { exact: true }).waitFor();
+        await summary.getByText('139.00', { exact: true }).waitFor();
         const region = dialog.getByRole('region', { name: 'Scrollable DSR paper form' });
         for (const { width, height, capture } of [
           { width: 1280, height: 650, capture: 'short-desktop-modal.png' },
@@ -499,7 +506,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await admin.getByLabel('Business date').fill(day);
         await admin.getByRole('button', { name: 'Current finalized · v3' }).click();
         const adminReport = admin.getByRole('dialog');
-        await adminReport.getByText('279.50', { exact: true }).first().waitFor();
+        await adminReport.getByRole('table', { name: 'Sales and expenses summary' }).getByText('279.50', { exact: true }).waitFor();
         expect(await adminReport.getByRole('button', { name: /Finalize version|Start new version/ }).count()).toBe(0);
         await adminReport.screenshot({ path: path.join(evidenceDir, 'admin-finalized.png') });
       } finally {

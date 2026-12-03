@@ -121,6 +121,7 @@ function handleModuleError(error: unknown, res: Response, next: NextFunction): v
 }
 
 interface CreateTransactionBody {
+  sales_channel?: 'pos' | 'foodpanda' | 'grab' | 'other';
   branch_id: string;
   shift_id: string;
   items: CartItem[];
@@ -237,6 +238,7 @@ router.post(
           discountProofKey: body.discount_proof_key,
           discountProofType: body.discount_proof_type,
           isOfflineTransaction: body.is_offline_transaction,
+          salesChannel: body.sales_channel,
           offlineProvisionalNumber: body.offline_provisional_number,
           deviceId: getDeviceIdHeader(req),
           idempotencyKey: body.idempotency_key ?? null,
@@ -323,6 +325,7 @@ router.post(
             discountFlow: item.discount_flow,
             manualDiscount: toManualDiscount(item.manual_discount),
             clientCreatedAt: item.client_created_at,
+            salesChannel: item.sales_channel,
           })),
         },
         req.ip ?? null,

@@ -595,6 +595,10 @@ export async function applyAdjustmentInTx(
     staffInvolvedName?: string;
   },
 ) {
+  const pullout = params.reasonCode === 'stock_return' || params.reasonCode === 'stock_removal';
+  if (pullout && params.quantityDelta >= 0) {
+    throw new UniversalInventoryError('PULLOUT_REQUIRES_OUTFLOW', 'A stock return or removal must decrease stock.', 422);
+  }
   const stock = await repo.lockAndGetStock(params.branchId, params.inventoryItemId, tx);
   if (!stock) {
     throw new UniversalInventoryError('STOCK_ROW_NOT_FOUND', 'No InventoryStock row exists for this branch/item — provisioning has not completed', 404);
@@ -617,6 +621,10 @@ export async function applyAdjustmentInTx(
       quantityBefore,
       quantityAfter,
       unitId: params.baseUnitId,
+      referenceType: pullout ? params.reasonCode : undefined,
+      referenceId: pullout ? randomUUID() : undefined,
+      unitCost: stock.unitCost ?? undefined,
+      totalCost: stock.unitCost?.times(Math.abs(params.quantityDelta)).toDecimalPlaces(4),
       notes: `Reason: ${params.reasonCode}${params.notes ? ` — ${params.notes}` : ''}`,
       performedByUserId: params.performedByUserId,
       performerSnapshot: params.performerSnapshot,

@@ -34,6 +34,7 @@ export const expenseFieldsSchema = z.object({
   category: z.enum(expenseCategoryValues).optional(),
   expense_type_id: z.uuid().optional(),
   amount: z.coerce.number().positive().max(9999999999.99),
+  funding: z.enum(['drawer', 'digital', 'outside_drawer']).nullish(),
   vendor_name: z.string().max(200).optional(),
   description: z.string().max(500).optional(),
   // Manila business date, e.g. "2026-07-30" — a date-only field, never a
@@ -101,6 +102,7 @@ export const expenseResponseSchema = z.object({
   expense_type_current_name: z.string().nullable(),
   expense_type_is_active: z.boolean().nullable(),
   amount: z.number(),
+  funding: z.enum(['drawer', 'digital', 'outside_drawer']).nullish(),
   vendor_name: z.string().nullable(),
   description: z.string().nullable(),
   receipt_url: z.string().nullable(),

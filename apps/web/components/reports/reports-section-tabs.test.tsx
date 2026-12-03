@@ -23,6 +23,22 @@ describe('ReportsSectionTabs', () => {
     mockPathname.mockReturnValue('/admin/reports');
     render(<ReportsSectionTabs basePath="/admin/reports" />);
     expect(screen.getByRole('link', { name: 'Sales & operations' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('link', { name: /^Daily Sales Report$/ }).getAttribute('href')).toBe('/admin/reports/dsr');
+  });
+
+  it('marks the read-only Admin DSR tab', () => {
+    mockPathname.mockReturnValue('/admin/reports/dsr');
+    render(<ReportsSectionTabs basePath="/admin/reports" />);
+    expect(screen.getByRole('link', { name: /^Daily Sales Report$/ }).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('marks the Supervisor DSR tab on the paper report route', () => {
+    mockPathname.mockReturnValue('/supervisor/reports/dsr');
+    render(<ReportsSectionTabs basePath="/supervisor/reports" />);
+    const dsr = screen.getByRole('link', { name: 'DSR' });
+    expect(dsr.getAttribute('href')).toBe('/supervisor/reports/dsr');
+    expect(dsr.getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('link', { name: 'Sales & operations' }).getAttribute('aria-current')).toBeNull();
   });
 
   it('keeps the admin Reports nav item highlighted on the payroll page', () => {

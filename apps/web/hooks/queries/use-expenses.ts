@@ -20,6 +20,7 @@ export interface ExpenseRow {
   expense_type_current_name?: string | null;
   expense_type_is_active?: boolean | null;
   amount: number;
+  funding?: 'drawer' | 'digital' | 'outside_drawer' | null;
   vendor_name: string | null;
   description: string | null;
   receipt_url: string | null;
@@ -56,6 +57,7 @@ export interface CreateExpenseInput {
   category?: ExpenseCategory;
   expense_type_id?: string;
   amount: number;
+  funding?: ExpenseRow['funding'];
   vendor_name?: string;
   description?: string;
   incurred_at: string;

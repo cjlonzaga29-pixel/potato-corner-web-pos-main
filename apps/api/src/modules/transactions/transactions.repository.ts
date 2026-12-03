@@ -94,6 +94,8 @@ interface CreateTransactionRow {
   discountProofType: ImageProofType | null;
   discountProofUploadedAt: Date | null;
   isOfflineTransaction: boolean;
+  clientOccurredAt?: Date;
+  salesChannel?: 'pos' | 'foodpanda' | 'grab' | 'other';
   offlineProvisionalNumber: string | null;
   notes?: string | null;
   /** POS-PERF-P50R — SaleTaxSnapshot frozen at creation. */
@@ -373,6 +375,8 @@ export const transactionsRepository = {
           discountProofType: data.discountProofType,
           discountProofUploadedAt: data.discountProofUploadedAt,
           isOfflineTransaction: data.isOfflineTransaction,
+          clientOccurredAt: data.clientOccurredAt,
+          salesChannel: data.salesChannel,
           offlineProvisionalNumber: data.offlineProvisionalNumber,
           notes: data.notes,
           ...(data.taxSnapshot ? { taxSnapshot: data.taxSnapshot } : {}),

@@ -148,6 +148,8 @@ export const ADJUSTMENT_REASON = {
   DAMAGED: 'damaged',
   EXPIRED: 'expired',
   SUPPLIER_ERROR: 'supplier_error',
+  STOCK_RETURN: 'stock_return',
+  STOCK_REMOVAL: 'stock_removal',
   OTHER: 'other',
 } as const;
 export type AdjustmentReason = (typeof ADJUSTMENT_REASON)[keyof typeof ADJUSTMENT_REASON];

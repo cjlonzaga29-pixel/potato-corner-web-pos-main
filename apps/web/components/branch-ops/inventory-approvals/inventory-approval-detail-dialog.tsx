@@ -35,6 +35,8 @@ const ADJUSTMENT_REASON_LABELS: Record<AdjustmentReason, string> = {
   damaged: 'Damaged',
   expired: 'Expired',
   supplier_error: 'Supplier Error',
+  stock_return: 'Stock return to supplier',
+  stock_removal: 'Stock removal (pullout)',
   other: 'Other',
 };
 

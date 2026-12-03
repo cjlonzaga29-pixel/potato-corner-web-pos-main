@@ -328,8 +328,19 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
 
   it('exports selected saved values and preserves the old version after revision', async () => {
     await prisma.product.update({ where: { id: productId }, data: { name: 'Renamed product' } });
-    await prisma.user.update({ where: { id: staffId }, data: { firstName: 'Renamed employee' } });
-    await prisma.expenseType.update({ where: { id: expenseTypeId }, data: { name: 'Renamed expense type', normalizedName: 'renamed expense type', isActive: false } });
+    const deletedProduct = await fetch(`${base}/api/products/${productId}`, {
+      method: 'DELETE', headers: { Authorization: `Bearer ${supervisorToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: 'PERMANENTLY_DELETE' }),
+    });
+    expect(deletedProduct.status, deletedProduct.ok ? undefined : await deletedProduct.text()).toBe(200);
+    expect(await prisma.product.findUnique({ where: { id: productId } })).toBeNull();
+    const retiredAt = new Date();
+    await prisma.user.update({ where: { id: staffId }, data: {
+      firstName: 'Renamed employee', isActive: false, status: 'inactive', deletedAt: retiredAt,
+    } });
+    await prisma.expenseType.update({ where: { id: expenseTypeId }, data: {
+      name: 'Renamed expense type', normalizedName: 'renamed expense type', isActive: false, deactivatedAt: retiredAt,
+    } });
     const late = await prisma.expense.findFirstOrThrow({ where: { branchId, amount: 3 } });
     await prisma.expense.update({ where: { id: late.id }, data: { deletedAt: new Date() } });
     const status = await call<{ changes: { removed: { id: string }[] } }>(`${branchId}/${day}/source-status`);
@@ -337,9 +348,10 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     await update({ action: 'revise' });
     await update({ action: 'check' });
     await update({ action: 'accept' });
-    expect(report.form.rows?.find((row) => row.kind === 'sale')?.name).toContain('Flavored Fries');
+    expect(report.form.rows?.filter((row) => row.kind === 'sale')).toEqual(firstFinal.rows?.filter((row) => row.kind === 'sale'));
     expect(report.form.rows?.find((row) => row.id === `expense.${expenseId}`)?.name).toBe('Original supplies type');
     expect(firstFinal.baseline.evidence?.find((entry) => entry.source === 'attendance_records')?.actor?.name).toBe('Casey Fixture');
+    expect(report.form.baseline.evidence?.find((entry) => entry.source === 'attendance_records')?.actor?.id).toBe(staffId);
     expect((await call<DsrDetail>(`${branchId}/${day}`, { action: 'finalize', sequence: finalizedSequence })).data.form).toEqual(firstFinal);
     await update({ action: 'correct', fields: { gcash: '777.11' }, reason: 'Verified synthetic version two adjustment' });
     await update({ action: 'finalize' });
@@ -426,8 +438,12 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dialog.getByRole('button', { name: 'Save correction' }).click();
         await dialog.getByText('279.50', { exact: true }).waitFor();
         const browserExpense = await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'miscellaneous', amount: 4, incurredAt: at(`${day}T12:00:00Z`) } });
+        const collected = await prisma.transaction.findFirstOrThrow({ where: { branchId, paymentMethod: 'gcash', totalAmount: 75 } });
+        await prisma.transaction.update({ where: { id: collected.id }, data: { totalAmount: 76, subtotal: 81 } });
         await dialog.getByRole('button', { name: 'Check for source changes' }).click();
         await dialog.getByText('Source changes require review').waitFor();
+        await dialog.getByText('Applied correction 215.50', { exact: false }).waitFor();
+        await dialog.screenshot({ path: path.join(evidenceDir, 'source-conflict.png') });
         await dialog.getByRole('button', { name: 'Accept reviewed sources' }).click();
         await dialog.getByLabel('Report row').selectOption(`expense.${browserExpense.id}`);
         await dialog.getByLabel('Row change reason').fill('Synthetic exclusion example');
@@ -459,15 +475,19 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dialog.getByLabel('Report version').selectOption('1');
         await dialog.getByText('139.00', { exact: true }).waitFor();
         const region = dialog.getByRole('region', { name: 'Scrollable DSR paper form' });
-        for (const viewport of [{ width: 1280, height: 650 }, { width: 820, height: 1024 }, { width: 390, height: 844 }]) {
-          await page.setViewportSize(viewport);
+        for (const { width, height, capture } of [
+          { width: 1280, height: 650, capture: 'short-desktop-modal.png' },
+          { width: 820, height: 1024, capture: 'tablet-modal.png' },
+          { width: 390, height: 844, capture: 'phone-modal.png' },
+        ]) {
+          await page.setViewportSize({ width, height });
           await expect.poll(async () => {
             const bounds = await dialog.boundingBox();
-            return Boolean(bounds && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
+            return Boolean(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width);
           }).toBe(true);
+          await dialog.screenshot({ path: path.join(evidenceDir, capture) });
         }
         expect(await region.evaluate((element) => Reflect.get(element, 'scrollWidth') > Reflect.get(element, 'clientWidth'))).toBe(true);
-        await dialog.screenshot({ path: path.join(evidenceDir, 'phone-modal.png') });
 
         const admin = await browser.newPage({ viewport: { width: 1440, height: 1250 } });
         const adminDevice = randomUUID();

@@ -219,10 +219,8 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
   }
 
   const sold = new Map<string, { row: DsrRow; quantity: number; amount: Prisma.Decimal; price: string }>();
-  const unmapped = new Set<string>();
   for (const line of completed.flatMap((sale) => sale.items)) {
     const section = productSections.get(line.productNameSnapshot.trim().toLowerCase()) ?? 'UNMAPPED';
-    if (section === 'UNMAPPED') unmapped.add(line.productNameSnapshot);
     const price = line.unitPriceSnapshot.toFixed(2);
     const id = `sale.${digest([line.productId, line.productVariantId, price])}`;
     const row = sold.get(id) ?? { row: { id, section, name: `${line.productNameSnapshot} · ${line.variantNameSnapshot}`, unit: 'pc', kind: 'sale' as const }, quantity: 0, amount: new Decimal(0), price };
@@ -245,8 +243,7 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
   Object.assign(fields, stock.fields);
   rows.push(...stock.rows);
   blockers.push(...stock.blockers);
-  for (const row of stock.rows) if (row.section === 'UNMAPPED') unmapped.add(row.name);
-  if (unmapped.size) notes.push(`No paper section mapping for: ${[...unmapped].sort().join(', ')}.`);
+  if (rows.some((row) => row.section === 'UNMAPPED')) notes.push('Items without a confirmed paper section appear in the Unmapped appendix.');
 
   for (const expense of expenses) {
     const id = `expense.${expense.id}`;

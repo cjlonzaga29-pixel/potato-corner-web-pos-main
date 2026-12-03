@@ -11,6 +11,7 @@ const TABLE_GAP = 13;
 const DRAWER_WIDTH = 142;
 const styles = StyleSheet.create({
   page: { paddingTop: 53, paddingHorizontal: PAGE_MARGIN, paddingBottom: 34, fontFamily: 'Helvetica', fontSize: 8, color: ink },
+  policyPage: { paddingTop: 46, paddingBottom: 32, fontSize: 7.5 },
   title: { position: 'absolute', left: 26, right: 26, top: 22, textAlign: 'center', fontSize: 15, fontWeight: 700, letterSpacing: 1 },
   footer: { position: 'absolute', bottom: 16, left: 26, right: 26, textAlign: 'center', fontSize: 7 },
   split: { flexDirection: 'row', alignItems: 'flex-start', gap: TABLE_GAP, marginBottom: 10 },
@@ -118,9 +119,14 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
   ])));
   const denoms = e(View, { style: [styles.table, { width: DRAWER_WIDTH }], wrap: false },
     band('SALES BREAKDOWN'),
-    ...DSR_DENOMINATIONS.map((amount) => line([
-      { text: `${amount} ×`, width: 34, align: 'left' }, { text: v(`cash.${amount}`), width: 23 }, { text: v(`cash.amount.${amount}`), width: 43 },
-    ])),
+    ...DSR_DENOMINATIONS.map((amount) => {
+      const count = `cash.${amount}`;
+      const value = `cash.amount.${amount}`;
+      const label = { text: `${amount} ×`, width: 34, align: 'left' as const };
+      return policy && values[count] == null && values[value] == null
+        ? line([label, { text: 'Unavailable', width: 66 }])
+        : line([label, { text: v(count), width: 23 }, { text: v(value), width: 43 }]);
+    }),
     ...(values['cash.coins'] !== '0.00' ? [summaryLine('Centavos', v('cash.coins'))] : []),
     summaryLine(policy ? 'DENOMINATION TOTAL' : 'TOTAL', v('cashOnHand'), true));
   const [lowerFirst, ...lowerRest] = stockBlocks(form, DSR_SECTIONS.slice(6), 12, true);
@@ -136,12 +142,15 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
   const signature = e(View, { key: 'signature', style: styles.space, wrap: false }, e(Text, null, `Prepared by  ${form.preparedBy}`),
     ...(baseline.evidence && form.correctedFields.length ? [e(Text, { style: styles.muted }, '* Report-only correction')] : []));
   const page = (key: string, ...body: (React.ReactNode | undefined)[]) =>
-    e(Page, { key, size: 'A4', style: styles.page },
+    e(Page, { key, size: 'A4', style: policy ? [styles.page, styles.policyPage] : styles.page },
       e(Text, { style: styles.title, fixed: true }, 'DAILY SALES REPORT'),
       e(Text, { style: styles.footer, fixed: true, render: ({ pageNumber, totalPages }) => `${baseline.businessDate}  |  Version ${form.version}  |  ${pageNumber} / ${totalPages}` }),
       ...body);
   const unmapped = shownRows.some((row) => row.section === 'UNMAPPED') ? stockBlocks(form, ['UNMAPPED'], 12) : [];
   const separateExpenses = expenseBlocks.length > 1;
+  const mainEnd = policy && expenseBlocks.length === 1 && !unmapped.length
+    ? [e(View, { key: 'prepared-expenses', wrap: false }, expenseBlocks[0], signature)]
+    : [...expenseBlocks, ...unmapped, signature];
   const appendix: React.ReactNode[][] = [];
   let remaining = 33;
   for (const { name, lines } of dsrPolicyRows(form)) {
@@ -193,7 +202,7 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
       e(View, { style: styles.split, wrap: false },
         e(View, { style: { flex: 1 } }, lowerFirst), denoms),
       ...lowerRest,
-      ...(separateExpenses ? [] : [...expenseBlocks, ...unmapped, signature])),
+      ...(separateExpenses ? [] : mainEnd)),
     ...(separateExpenses ? expenseBlocks.map((block, index) => page(`expense-page.${index}`, block,
       ...(index === expenseBlocks.length - 1 ? [...unmapped, signature] : []))) : []),
     ...appendix.map((blocks, index) => page(`policy.${index}`, ...blocks)));

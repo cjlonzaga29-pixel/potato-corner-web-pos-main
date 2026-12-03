@@ -643,6 +643,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         expect(content).toContain('279.50');
         expect(content).toContain('1220.25');
         expect(content).toContain('Calculation policy 2');
+        expect(content).toContain('Prepared by');
         const csvDownload = page.waitForEvent('download');
         await dialog.getByRole('button', { name: 'Download CSV' }).click();
         const csvPath = path.join(evidenceDir, 'sample-finalized-dsr.csv');

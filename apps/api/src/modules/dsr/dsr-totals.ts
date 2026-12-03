@@ -22,7 +22,8 @@ export function policyTotals(rows: DsrRow[], values: Values) {
       }
     }
     if (row.kind === 'expense' && row.expenseTypeId) {
-      add(`expenseSubtotal.${row.expenseTypeId}`, `${row.name} (${row.expenseTypeId.slice(0, 8)})`, 2, values[`${row.id}.amount`]);
+      const type = row.expenseTypeId.startsWith('legacy.') ? 'legacy' : row.expenseTypeId.slice(0, 8);
+      add(`expenseSubtotal.${row.expenseTypeId}`, `${row.name} (${type})`, 2, values[`${row.id}.amount`]);
     }
     if (row.kind === 'supply' && row.supplyKind) {
       add(`supplyCost.${row.supplyKind}`, `${row.supplyKind} supply inventory cost`, 4, values[`${row.id}.inventoryCost`]);

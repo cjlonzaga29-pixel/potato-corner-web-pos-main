@@ -254,8 +254,8 @@ describe('PDF routing (P62)', () => {
   })(src);
 
   it('only the PDF worker imports a render* builder, and only builder files call renderToBuffer', () => {
-    const renderers = /\b(renderReportPdf|renderTransactionsPdf|renderExpensesPdf|renderInventorySummaryPdf|renderPayrollPdf)\b/;
-    const builders = new Set(['pdf.ts', 'transactions-export.ts', 'expenses-export.ts', 'inventory-summary-export.ts', 'payroll-export.ts']);
+    const renderers = /\b(renderReportPdf|renderTransactionsPdf|renderExpensesPdf|renderInventorySummaryPdf|renderPayrollPdf|renderDsrPdf)\b/;
+    const builders = new Set(['pdf.ts', 'transactions-export.ts', 'expenses-export.ts', 'inventory-summary-export.ts', 'payroll-export.ts', 'dsr-pdf.ts']);
     const importers: string[] = [];
     const rendererCallers: string[] = [];
     for (const file of files) {
@@ -269,7 +269,7 @@ describe('PDF routing (P62)', () => {
   });
 
   it('every route that can return a PDF cancels the render when the client leaves', () => {
-    const routers = ['modules/reports/reports.router.ts', 'modules/transactions/transactions.router.ts', 'modules/payroll/payroll.router.ts'];
+    const routers = ['modules/reports/reports.router.ts', 'modules/transactions/transactions.router.ts', 'modules/payroll/payroll.router.ts', 'modules/dsr/dsr.router.ts'];
     for (const router of routers) {
       expect(readFileSync(path.join(src, router), 'utf8')).toContain('cancelPdfWhenClientLeaves');
     }

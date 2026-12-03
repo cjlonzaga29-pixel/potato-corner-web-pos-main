@@ -15,7 +15,7 @@ const logs = path.join(root, '.turbo');
 mkdirSync(logs, { recursive: true });
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  !/^(?:NEXT_PUBLIC_|SENTRY_|SUPABASE_|RESEND_|VERCEL_|DATABASE_URL$|DIRECT_URL$|TEST_PG_|DSR_)/i.test(key)));
+  !/^(?:NEXT_PUBLIC_|SENTRY_|SUPABASE_|RESEND_|VERCEL_|DATABASE_URL$|DIRECT_URL$|TEST_PG_|DSR_|PDF_REQUEST_DEADLINE_MS$)/i.test(key)));
 Object.assign(env, {
   CI: '1', npm_config_offline: 'true', NEXT_TELEMETRY_DISABLED: '1',
   NEXT_PUBLIC_API_URL: 'http://127.0.0.1:4317', NEXT_PUBLIC_SOCKET_URL: 'http://127.0.0.1:4317',
@@ -52,7 +52,6 @@ if (build) {
   Object.assign(env, fixtureSecrets, {
     SUPABASE_URL: 'http://127.0.0.1:1', SUPABASE_SERVICE_ROLE_KEY: 'dsr-local-fixture-only',
     DSR_BROWSER_CHANNEL: process.env.DSR_BROWSER_CHANNEL ?? (process.platform === 'win32' ? 'msedge' : ''),
-    PDF_REQUEST_DEADLINE_MS: '90000',
   });
   secrets.push(...Object.values(fixtureSecrets).flatMap((value) => value.split('\n')).filter((line) => line.length > 24));
   if (browser || process.argv.includes('--capture')) env.DSR_EVIDENCE_DIR = artifacts;
@@ -64,6 +63,7 @@ const suite = process.argv.includes('--full') ? '' : process.argv.includes('--re
   ? [
     'src/modules/dsr/dsr.integration.test.ts', 'src/modules/extra-supplies/p61-extra-supplies.integration.test.ts',
     'src/modules/expenses/expenses.service.test.ts', 'src/modules/cash/cash.service.test.ts', 'src/modules/product-components/unit-conversion.util.test.ts',
+    'src/lib/reports/p62-pdf-isolation.test.ts', 'src/lib/reports/p62-pdf-routes.integration.test.ts',
   ].join(' ')
   : 'src/modules/dsr/dsr.integration.test.ts';
 const args = build ? ['node_modules/next/dist/bin/next', 'build'] : [

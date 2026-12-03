@@ -97,7 +97,7 @@ function StockInFormContent({ basePath }: { basePath: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lockedItemId, watchedItemId]);
 
-  // Default the Purchase Unit to the item's own base unit once options load,
+  // Default the Delivery Unit to the item's own base unit once options load,
   // so the common case (no configured purchase-unit conversions) needs zero
   // extra taps — quantity is then entered directly in the base unit.
   useEffect(() => {
@@ -129,7 +129,7 @@ function StockInFormContent({ basePath }: { basePath: string }) {
     <div className="mx-auto max-w-lg space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Stock In</h1>
-        <p className="text-sm text-muted-foreground">Record what&apos;s on the receipt — the system converts the quantity into inventory units.</p>
+        <p className="text-sm text-muted-foreground">Record a delivery using the quantity and unit on the receipt. The system converts it to the inventory unit.</p>
         <p className="text-sm text-muted-foreground">Recorded under your account — applies immediately.</p>
       </div>
 
@@ -178,7 +178,7 @@ function StockInFormContent({ basePath }: { basePath: string }) {
             </p>
           )}
 
-          <FormFieldWrapper<FormValues> name="quantity" label="Purchase Quantity" required>
+          <FormFieldWrapper<FormValues> name="quantity" label="Delivery Quantity" required>
             <Input type="number" step="any" inputMode="decimal" />
           </FormFieldWrapper>
 
@@ -188,7 +188,7 @@ function StockInFormContent({ basePath }: { basePath: string }) {
             render={({ field }) => (
               <FormItem>
                 <FormLabel>
-                  Purchase Unit<span className="ml-0.5 text-destructive">*</span>
+                  Delivery Unit<span className="ml-0.5 text-destructive">*</span>
                 </FormLabel>
                 <Select value={field.value} onValueChange={field.onChange} disabled={!item}>
                   <FormControl>

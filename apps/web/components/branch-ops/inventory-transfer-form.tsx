@@ -305,8 +305,7 @@ function TransferFormContent({ basePath }: { basePath: string }) {
       <div className="min-w-0">
         <h1 className="text-2xl font-bold">Transfer Stock</h1>
         <p className="text-sm text-muted-foreground">
-          Pick the branch that needs stock, choose an item, then the branch to send it from. Stock moves only when you confirm — transfers are recorded
-          immediately, with no approval step.
+          Choose the destination, item, and source branch. Confirming records Transfer Out at the source and Transfer In at the destination immediately.
         </p>
       </div>
 

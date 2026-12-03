@@ -2,7 +2,7 @@
 import React from 'react';
 import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-pdf/renderer';
 import { columnsForRows, type ReportColumn, type ReportFilters } from '../../modules/reports/reports.types.js';
-import { reportTypeDisplayName, type ReportType } from '@potato-corner/shared';
+import { reportTypeDisplayName, SALES_USAGE_SCOPE, type ReportType } from '@potato-corner/shared';
 import { manilaDateKey, formatManilaDateTime } from '../manila-time.js';
 import { renderPdfIsolated } from './pdf-render-pool.js';
 
@@ -227,6 +227,7 @@ export async function renderReportPdf<T extends Record<string, unknown>>(
         e(Text, { style: styles.brand }, 'POTATO CORNER'),
         e(Text, { style: styles.title }, title ?? reportTypeDisplayName(reportType)),
         e(Text, { style: styles.meta }, `Branch: ${branchName ?? 'All Branches'} | Date range: ${dateRangeLabel} | Generated: ${generatedAt}`),
+        reportType === 'INVENTORY_CONSUMPTION_SUMMARY' ? e(Text, { style: styles.meta }, SALES_USAGE_SCOPE) : null,
         ...(coverage ? [e(Text, { style: coverage.partial ? styles.partialNotice : styles.meta }, coverage.note)] : []),
       ),
       e(

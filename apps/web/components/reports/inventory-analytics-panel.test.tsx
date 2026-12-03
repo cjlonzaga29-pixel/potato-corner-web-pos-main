@@ -77,7 +77,7 @@ describe('InventoryAnalyticsPanel', () => {
     expect(screen.getByText('Potato')).toBeInTheDocument();
   });
 
-  it('prompts for a branch selection on Inventory Adjustments when no branch is selected', () => {
+  it('prompts for a branch selection for movement counts when no branch is selected', () => {
     mockUseInventoryAnalytics.mockReturnValue({ data: analyticsData(), isLoading: false, isError: false, refetch: vi.fn() });
     mockUseInventoryMovementReport.mockReturnValue({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() });
 
@@ -86,13 +86,14 @@ describe('InventoryAnalyticsPanel', () => {
     expect(screen.getByText('Select a branch')).toBeInTheDocument();
   });
 
-  it('renders adjustment type counts (excluding stock_in/sale_deduction) when a branch is selected', () => {
+  it('renders recorded type counts with a scope note when a branch is selected', () => {
     mockUseInventoryAnalytics.mockReturnValue({ data: analyticsData(), isLoading: false, isError: false, refetch: vi.fn() });
     mockUseInventoryMovementReport.mockReturnValue({
       data: {
         data: [
           { movement_id: 'm1', branch_id: 'b1', branch_name: 'B1', ingredient_id: 'i1', ingredient_name: 'Cheese', unit: 'g', movement_type: 'waste', quantity_change: -5, quantity_before: 10, quantity_after: 5, recorded_by_name: null, created_at: '2026-07-01' },
           { movement_id: 'm2', branch_id: 'b1', branch_name: 'B1', ingredient_id: 'i2', ingredient_name: 'Potato', unit: 'kg', movement_type: 'stock_in', quantity_change: 10, quantity_before: 0, quantity_after: 10, recorded_by_name: null, created_at: '2026-07-01' },
+          { movement_id: 'm3', branch_id: 'b1', branch_name: 'B1', ingredient_id: 'i2', ingredient_name: 'Potato', unit: 'kg', movement_type: 'ADJUSTMENT_OUT', reference_type: 'extra_supply_issue', quantity_change: -3, quantity_before: 10, quantity_after: 7, recorded_by_name: null, created_at: '2026-07-01' },
         ],
       },
       isLoading: false,
@@ -103,6 +104,8 @@ describe('InventoryAnalyticsPanel', () => {
     render(<InventoryAnalyticsPanel branchId="b1" />);
 
     expect(screen.getByText('Spoilage / Waste')).toBeInTheDocument();
+    expect(screen.getByText('Adjustment (Out)')).toBeInTheDocument();
+    expect(screen.getByText('Includes Extra Supplies Usage.')).toBeInTheDocument();
     expect(screen.queryByText('Stock In')).not.toBeInTheDocument();
   });
 

@@ -11,7 +11,7 @@ import type {
   TransactionResponse,
 } from '@potato-corner/shared';
 import { toast } from 'sonner';
-import { DISCOUNT_PROOF_REQUIREMENT_LABELS, ROLES, reportTypeDisplayName } from '@potato-corner/shared';
+import { DISCOUNT_PROOF_REQUIREMENT_LABELS, ROLES, movementDisplayLabel, reportTypeDisplayName, SALES_USAGE_SCOPE } from '@potato-corner/shared';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -35,7 +35,6 @@ import { ReportCoverageNotice } from '@/components/reports/report-coverage-notic
 import { DiscountProofSummary } from '@/components/reports/discount-proof-summary';
 import { ALL_DISCOUNT_TYPES, DiscountTypeFilter } from '@/components/reports/discount-type-filter';
 import { getDiscountBreakdownColumns } from '@/components/reports/discount-type-breakdown-columns';
-import { MOVEMENT_TYPE_LABELS } from '@/lib/inventory-movement-labels';
 import { discountTypeOptions, mergeDiscountRows, saleDiscountName, saleProofRequirement, summarizeDiscountProof } from '@/lib/discount-report';
 import { formatCurrency, formatDateTime, formatDuration, formatInventoryQuantity, formatTimeAgo } from '@/lib/utils';
 import { manilaEndOfDayISO, manilaStartOfDayISO } from '@/lib/manila-date';
@@ -78,10 +77,10 @@ const TAB_TO_REPORT_TYPE: Record<string, ExportRequestInput['report_type']> = {
 };
 
 const consumptionSummaryColumns: ColumnDef<InventoryConsumptionSummaryReportRow>[] = [
-  { accessorKey: 'ingredient_name', header: 'Ingredient' },
+  { accessorKey: 'ingredient_name', header: 'Particulars' },
   {
     id: 'quantity_consumed',
-    header: 'Stock Used',
+    header: 'Sales Usage',
     cell: ({ row }) => formatInventoryQuantity(row.original.quantity_consumed, row.original.unit),
   },
   { accessorKey: 'movement_count', header: 'Sales Movements' },
@@ -372,17 +371,22 @@ function createInventoryStockMovementColumns(
 ): ColumnDef<InventoryStockMovementResponse>[] {
   return [
     { id: 'created_at', header: 'Date', cell: ({ row }) => formatDateTime(row.original.created_at) },
-    { id: 'inventory_item_name', header: 'Item', accessorKey: 'inventory_item_name' },
+    { id: 'inventory_item_name', header: 'Particulars', accessorKey: 'inventory_item_name' },
+    {
+      id: 'unit',
+      header: 'Unit',
+      cell: ({ row }) => (row.original.unit_id ? (unitCodes.get(row.original.unit_id) ?? '—') : '—'),
+    },
     { id: 'sku', header: 'SKU', cell: ({ row }) => itemSkus.get(row.original.inventory_item_id) ?? '—' },
     {
       id: 'movement_type',
-      header: 'Type',
-      cell: ({ row }) => <Badge variant="outline">{MOVEMENT_TYPE_LABELS[row.original.movement_type]}</Badge>,
+      header: 'Movement',
+      cell: ({ row }) => <Badge variant="outline">{movementDisplayLabel(row.original)}</Badge>,
     },
-    { id: 'quantity_before', header: 'Before', cell: ({ row }) => row.original.quantity_before },
+    { id: 'quantity_before', header: 'Balance Before', cell: ({ row }) => row.original.quantity_before },
     {
       id: 'quantity_change',
-      header: 'Change',
+      header: 'Quantity Change',
       cell: ({ row }) => (
         <span className={row.original.quantity_change < 0 ? 'text-destructive' : 'text-success'}>
           {row.original.quantity_change > 0 ? '+' : ''}
@@ -390,12 +394,7 @@ function createInventoryStockMovementColumns(
         </span>
       ),
     },
-    { id: 'quantity_after', header: 'After', cell: ({ row }) => row.original.quantity_after },
-    {
-      id: 'unit',
-      header: 'Unit',
-      cell: ({ row }) => (row.original.unit_id ? (unitCodes.get(row.original.unit_id) ?? '—') : '—'),
-    },
+    { id: 'quantity_after', header: 'Balance After', cell: ({ row }) => row.original.quantity_after },
     { id: 'reference_type', header: 'Reference Type', cell: ({ row }) => row.original.reference_type ?? '—' },
     { id: 'reference_id', header: 'Reference ID', cell: ({ row }) => row.original.reference_id ?? '—' },
     { id: 'notes', header: 'Notes', cell: ({ row }) => row.original.notes ?? '—' },
@@ -837,7 +836,7 @@ export function ReportsView() {
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="flex-wrap h-auto">
-          <TabsTrigger value="daily-sales">Daily Sales Report (DSR)</TabsTrigger>
+          <TabsTrigger value="daily-sales">{reportTypeDisplayName('DAILY_SALES')}</TabsTrigger>
           <TabsTrigger value="sold-product-transactions">Sold Product Transactions</TabsTrigger>
           <TabsTrigger value="void-refund">Void/Refund</TabsTrigger>
           <TabsTrigger value="discount-compliance">Discount Report</TabsTrigger>
@@ -1090,7 +1089,7 @@ export function ReportsView() {
           />
           <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
             <KpiCard title="Total Movements" value={periodSummary?.movements.total_count ?? 0} valueText={summaryValueText} isLoading={summaryLoading} />
-            <KpiCard title="Deliveries / Received" value={periodSummary?.movements.receiving_count ?? 0} valueText={summaryValueText} isLoading={summaryLoading} />
+            <KpiCard title="Delivery Movements" value={periodSummary?.movements.receiving_count ?? 0} valueText={summaryValueText} isLoading={summaryLoading} />
             <KpiCard title="Waste" value={periodSummary?.movements.waste_count ?? 0} valueText={summaryValueText} isLoading={summaryLoading} />
             <KpiCard title="Adjustments" value={periodSummary?.movements.adjustment_count ?? 0} valueText={summaryValueText} isLoading={summaryLoading} />
           </div>
@@ -1104,6 +1103,9 @@ export function ReportsView() {
               setMovementPagination((prev) => ({ ...prev, pageIndex: 0 }));
             }} />
           </div>
+          {movementAction === 'ADJUSTMENT_OUT' && (
+            <p className="text-sm text-muted-foreground">This filter includes Extra Supplies Usage, shown separately in the Movement column.</p>
+          )}
           <ReportCoverageNotice count={movementsQuery.data?.total} noun="stock movements" hasTotals={!summaryUnavailable} />
           <DataTable
             stickyHeader
@@ -1125,14 +1127,10 @@ export function ReportsView() {
             isLoading={consumptionQuery.isLoading}
           />
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <KpiCard title="Ingredients Used" value={consumptionQuery.data?.total ?? 0} valueText={!canReadReportSummaries || consumptionQuery.isError ? 'Unavailable' : undefined} isLoading={consumptionQuery.isLoading} />
+            <KpiCard title="Items Used by Sales" value={consumptionQuery.data?.total ?? 0} valueText={!canReadReportSummaries || consumptionQuery.isError ? 'Unavailable' : undefined} isLoading={consumptionQuery.isLoading} />
             <KpiCard title="Sales Movements" value={periodSummary?.movements.sale_count ?? 0} valueText={summaryValueText} isLoading={summaryLoading} />
           </div>
-          {consumptionQuery.data && (
-            <p className="text-sm text-muted-foreground">
-              Stock used covers all {(periodSummary?.movements.sale_count ?? 0).toLocaleString('en-PH')} sales movements in this period, across {consumptionQuery.data.total.toLocaleString('en-PH')} ingredients.
-            </p>
-          )}
+          <p className="text-sm text-muted-foreground">{SALES_USAGE_SCOPE}</p>
           <DataTable
             stickyHeader
             columns={consumptionSummaryColumns}
@@ -1143,7 +1141,7 @@ export function ReportsView() {
             pagination={consumptionPagination}
             onPaginationChange={setConsumptionPagination}
             rowCount={consumptionQuery.data?.total ?? consumptionRows.length}
-            emptyState={<EmptyState title="No stock used" description="No stock used by sales in this date range." />}
+            emptyState={<EmptyState title="No sales usage" description="No sale deductions were recorded in this date range." />}
           />
         </TabsContent>
 

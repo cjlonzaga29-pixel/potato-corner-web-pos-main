@@ -11,7 +11,7 @@ import { ErrorState } from '@/components/shared/feedback/error-state';
 import { KpiCard } from '@/components/shared/charts/kpi-card';
 import { AreaChart } from '@/components/shared/charts/area-chart';
 import { DataTable } from '@/components/shared/data-table/data-table';
-import { MAX_LIST_LIMIT, type InventoryFastMover } from '@potato-corner/shared';
+import { MAX_LIST_LIMIT, movementDisplayLabel, type InventoryFastMover } from '@potato-corner/shared';
 import { useInventoryAnalytics, useInventoryMovementReport } from '@/hooks/queries/use-reports';
 import { manilaDaysAgo, manilaToday } from '@/lib/manila-date';
 
@@ -24,9 +24,9 @@ interface InventoryAnalyticsPanelProps {
 const PERIOD_DAYS: Record<Period, number> = { '7d': 7, '30d': 30, '90d': 90, '1yr': 365 };
 
 const fastMoverColumns: ColumnDef<InventoryFastMover>[] = [
-  { accessorKey: 'name', header: 'Ingredient' },
-  { accessorKey: 'total_consumed', header: 'Total Stock Used', cell: ({ row }) => `${row.original.total_consumed} ${row.original.unit}` },
-  { accessorKey: 'avg_daily_consumption', header: 'Avg Daily Usage', cell: ({ row }) => row.original.avg_daily_consumption.toFixed(2) },
+  { accessorKey: 'name', header: 'Item' },
+  { accessorKey: 'total_consumed', header: 'Sales Usage', cell: ({ row }) => `${row.original.total_consumed} ${row.original.unit}` },
+  { accessorKey: 'avg_daily_consumption', header: 'Average Daily Sales Usage', cell: ({ row }) => row.original.avg_daily_consumption.toFixed(2) },
 ];
 
 const ADJUSTMENT_TYPE_LABEL: Record<string, string> = {
@@ -69,14 +69,18 @@ export function InventoryAnalyticsPanel({ branchId }: InventoryAnalyticsPanelPro
     waste_quantity: point.total_waste_quantity,
   }));
 
-  const adjustmentBreakdown = useMemo(() => {
+  const movementBreakdown = useMemo(() => {
     const rows = movements.data?.data ?? [];
     const byType = new Map<string, number>();
     for (const row of rows) {
       if (row.movement_type === 'stock_in' || row.movement_type === 'sale_deduction') continue;
       byType.set(row.movement_type, (byType.get(row.movement_type) ?? 0) + 1);
     }
-    return [...byType.entries()].map(([type, count]) => ({ type, label: ADJUSTMENT_TYPE_LABEL[type] ?? type, count }));
+    return [...byType.entries()].map(([type, count]) => ({
+      type,
+      label: ADJUSTMENT_TYPE_LABEL[type] ?? movementDisplayLabel({ movement_type: type }),
+      count,
+    }));
   }, [movements.data]);
 
   if (isError) {
@@ -126,7 +130,7 @@ export function InventoryAnalyticsPanel({ branchId }: InventoryAnalyticsPanelPro
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm font-medium">Top Stock Used</CardTitle>
+          <CardTitle className="text-sm font-medium">Top Items by Sales Usage</CardTitle>
         </CardHeader>
         <CardContent>
           <DataTable
@@ -134,28 +138,30 @@ export function InventoryAnalyticsPanel({ branchId }: InventoryAnalyticsPanelPro
             columns={fastMoverColumns}
             data={topConsumed}
             isLoading={isLoading}
-            emptyState={<EmptyState title="No stock used" description="No stock used in this period." />}
+            emptyState={<EmptyState title="No sales usage" description="No sale deductions were recorded in this period." />}
           />
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm font-medium">Inventory Adjustments</CardTitle>
+          <CardTitle className="text-sm font-medium">Movement Counts by Recorded Type</CardTitle>
+          {branchId && <p className="text-xs text-muted-foreground">Counts use up to the first {MAX_LIST_LIMIT} movement rows for the period.</p>}
         </CardHeader>
         <CardContent>
           {!branchId ? (
-            <EmptyState title="Select a branch" description="Choose a branch above to see adjustment counts." />
+            <EmptyState title="Select a branch" description="Choose a branch above to see movement counts." />
           ) : movements.isLoading ? (
             <Skeleton className="h-24 w-full" />
-          ) : adjustmentBreakdown.length === 0 ? (
-            <EmptyState title="No adjustments" description="No spoilage, expired, manual, or correction entries in this period." />
+          ) : movementBreakdown.length === 0 ? (
+            <EmptyState title="No movement counts" description="No movement rows are available for this period." />
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              {adjustmentBreakdown.map((entry) => (
+              {movementBreakdown.map((entry) => (
                 <div key={entry.type} className="rounded-md border px-3 py-2 text-sm">
                   <p className="text-xs text-muted-foreground">{entry.label}</p>
                   <p className="text-lg font-semibold">{entry.count}</p>
+                  {entry.type === 'ADJUSTMENT_OUT' && <p className="text-xs text-muted-foreground">Includes Extra Supplies Usage.</p>}
                 </div>
               ))}
             </div>

@@ -15,7 +15,7 @@ export function InventoryManagedBySupervisorNotice() {
       <ClipboardCheck className="h-10 w-10 text-muted-foreground" />
       <h1 className="text-lg font-semibold">Inventory is managed by your supervisor</h1>
       <p className="text-sm text-muted-foreground">
-        Receiving, stock adjustments, waste, transfers, and stock history are now recorded by your branch&apos;s supervisor or an admin. You can still
+        Deliveries, stock adjustments, waste, transfers, and stock history are now recorded by your branch&apos;s supervisor or an admin. You can still
         view automatic sale deductions under Order Deductions.
       </p>
     </div>

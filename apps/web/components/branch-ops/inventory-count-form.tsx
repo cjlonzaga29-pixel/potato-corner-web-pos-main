@@ -89,8 +89,7 @@ export function InventoryCountForm({ basePath }: { basePath: string }) {
       <div>
         <h1 className="text-2xl font-bold">Physical Count</h1>
         <p className="text-sm text-muted-foreground">
-          Enter the actual counted quantity for each item. Only rows that differ from the current recorded stock create a
-          request.
+          Enter the quantity physically counted for each item. Differences from Current Stock create a count request.
         </p>
         <p className="text-sm text-muted-foreground">Submitted for supervisor review — stock will not change until approved.</p>
       </div>

@@ -1,5 +1,7 @@
 // apps/api/src/modules/reports/reports.columns.test.ts
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { InventoryMovementReportRow } from '@potato-corner/shared';
+import { generateCsv } from '../../lib/reports/csv.js';
 
 vi.mock('./reports.repository.js', () => ({
   reportsRepository: {
@@ -36,6 +38,48 @@ describe('getReportRows', () => {
   it('dispatches BRANCH_COMPARISON to reportsRepository.getBranchComparison', async () => {
     await getReportRows('BRANCH_COMPARISON', { page: 1, limit: 25 });
     expect(reportsRepository.getBranchComparison).toHaveBeenCalled();
+  });
+
+  it('exports distinct movement labels while retaining ledger values and codes', async () => {
+    const types = [
+      ['RECEIVING', null, 'Delivery', 20],
+      ['TRANSFER_OUT', 'transfer', 'Transfer Out', -5],
+      ['TRANSFER_IN', 'transfer', 'Transfer In', 5],
+      ['WASTE', null, 'Waste', -2],
+      ['ADJUSTMENT_OUT', null, 'Adjustment (Out)', -1],
+      ['SALE', 'transaction', 'Sales Usage', -3],
+      ['ADJUSTMENT_OUT', 'extra_supply_issue', 'Extra Supplies Usage', -4],
+    ] as const;
+    const ledger: InventoryMovementReportRow[] = types.map(([movement_type, reference_type, , quantity_change], index) => ({
+      movement_id: String(index),
+      branch_id: 'test-branch',
+      branch_name: 'Test Branch',
+      ingredient_id: 'test-item',
+      ingredient_name: 'Test Fries',
+      unit: 'kg',
+      movement_type,
+      reference_type,
+      reference_id: null,
+      quantity_before: 50,
+      quantity_change,
+      quantity_after: 50 + quantity_change,
+      notes: null,
+      recorded_by_name: 'Test Operator',
+      responsible_user_name: null,
+      unit_cost: 10,
+      total_cost: quantity_change * 10,
+      proof_available: 'No',
+      created_at: '2026-12-03T00:00:00Z',
+    }));
+    vi.mocked(reportsRepository.getInventoryMovement).mockResolvedValueOnce(ledger);
+
+    const rows = await getReportRows('INVENTORY_MOVEMENT', { page: 1, limit: 25 });
+    const [header, ...data] = generateCsv(rows, REPORT_COLUMNS.INVENTORY_MOVEMENT).toString('utf8').split('\n');
+    expect(header).toBe('Branch,Particulars,Unit,Movement,Balance Before,Quantity Change,Balance After,Unit Cost,Total Cost,Performed By,Responsible Staff,Proof Available,Date,_Movement ID,_Movement Code,_Reference Type,_Reference ID,_Notes');
+    expect(data).toEqual(types.map(([code, reference, label, change], index) =>
+      `Test Branch,Test Fries,kg,${label},50,${change},${50 + change},10,${change * 10},Test Operator,,No,2026-12-03T00:00:00Z,${index},${code},${reference ?? ''},,`,
+    ));
+    expect(ledger.map((row) => row.movement_type)).toEqual(types.map(([code]) => code));
   });
 });
 

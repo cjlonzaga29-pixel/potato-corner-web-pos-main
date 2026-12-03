@@ -98,7 +98,7 @@ function AdjustFormContent({ basePath }: { basePath: string }) {
       <div>
         <h1 className="text-2xl font-bold">Adjust Stock</h1>
         <p className="text-sm text-muted-foreground">
-          Correct an item&apos;s stock level. Use a positive quantity to increase, negative to decrease.
+          Record a manual stock correction. Use a positive quantity to increase stock or a negative quantity to decrease it.
         </p>
       </div>
 

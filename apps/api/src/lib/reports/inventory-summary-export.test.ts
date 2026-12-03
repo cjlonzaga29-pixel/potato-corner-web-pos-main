@@ -101,44 +101,45 @@ const fullSplit = split({
 });
 
 describe('generateInventorySummaryCsv', () => {
-  it('renders exactly two sections — Ingredient Stock Used (KG) then Packaging Stock Used (PC)', () => {
+  it('renders exactly two sections — Ingredient Inventory (KG) then Packaging Inventory (PC)', () => {
     const csv = generateInventorySummaryCsv(fullSplit).toString('utf-8');
 
-    expect(csv).toContain('Ingredient Stock Used (KG)');
-    expect(csv).toContain('Packaging Stock Used (PC)');
-    expect(csv.indexOf('Ingredient Stock Used (KG)')).toBeLessThan(csv.indexOf('Packaging Stock Used (PC)'));
+    expect(csv).toContain('Ingredient Inventory (KG)');
+    expect(csv).toContain('opening balance for the current Manila day');
+    expect(csv).toContain('Packaging Inventory (PC)');
+    expect(csv.indexOf('Ingredient Inventory (KG)')).toBeLessThan(csv.indexOf('Packaging Inventory (PC)'));
   });
 
-  it('renders KG rows with the Ingredient/Base Unit/native/KG/Status header', () => {
+  it('renders KG rows with the Particulars/Base Unit/native/KG/Status header', () => {
     const csv = generateInventorySummaryCsv(fullSplit).toString('utf-8');
 
     expect(csv).toContain(
-      'Ingredient,Base Unit,Beginning Stock (Beg.),Stock Used Today (Sales),Stock Used This Month (Sales),Remaining,Beginning Stock (KG),Stock Used Today - Sales (KG),Stock Used This Month - Sales (KG),Remaining (KG),Status',
+      'Particulars,Base Unit,Beg. Today,Current Stock,Sales Usage Today,Sales Usage This Month,Beg. Today (KG),Current Stock (KG),Sales Usage Today (KG),Sales Usage This Month (KG),Status',
     );
-    expect(csv).toContain('Raw Fries,g,12500,2300,54100,10200,12.5,2.3,54.1,10.2,Converted');
-    expect(csv).toContain('Cheese Powder,tbsp,42,18,260,160,0.294,0.126,1.82,1.12,Converted');
+    expect(csv).toContain('Raw Fries,g,12500,10200,2300,54100,12.5,10.2,2.3,54.1,Converted');
+    expect(csv).toContain('Cheese Powder,tbsp,42,160,18,260,0.294,1.12,0.126,1.82,Converted');
   });
 
   it('never hides a row lacking a KG conversion — shows native columns, "—" in KG columns, and Conversion Needed status', () => {
     const csv = generateInventorySummaryCsv(split({ ingredientWeightKg: [mysteryPowder], excludedIngredientCount: 1 })).toString('utf-8');
 
-    expect(csv).toContain('Mystery Powder,tbsp,50,0,0,50,—,—,—,—,Conversion Needed');
+    expect(csv).toContain('Mystery Powder,tbsp,50,50,0,0,—,—,—,—,Conversion Needed');
   });
 
-  it('renders PC rows with the Packaging header and no g/kg/tbsp/tsp rows mixed in', () => {
+  it('renders PC rows with the Particulars header and no g/kg/tbsp/tsp rows mixed in', () => {
     const csv = generateInventorySummaryCsv(fullSplit).toString('utf-8');
 
-    expect(csv).toContain('Packaging,Beginning Stock (PC),Stock Used Today - Sales (PC),Stock Used This Month - Sales (PC),Remaining (PC)');
-    expect(csv).toContain('Regular Cup,300,20,240,240');
-    expect(csv).toContain('Kraft Bag No. 2,500,40,300,460');
+    expect(csv).toContain('Particulars,Beg. Today (PC),Current Stock (PC),Sales Usage Today (PC),Sales Usage This Month (PC)');
+    expect(csv).toContain('Regular Cup,300,240,20,240');
+    expect(csv).toContain('Kraft Bag No. 2,500,460,40,300');
   });
 
   it('renders one Total row per table, matching each table\'s totals', () => {
     const csv = generateInventorySummaryCsv(fullSplit).toString('utf-8');
     const lines = csv.split('\n');
 
-    expect(lines).toContain('Total,,,,,,12.794,2.426,55.92,11.32,');
-    expect(lines).toContain('Total,800,60,540,700');
+    expect(lines).toContain('Total,,,,,,12.794,11.32,2.426,55.92,');
+    expect(lines).toContain('Total,800,700,60,540');
   });
 
   it('never renders the old mixed native-unit table or its per-unit totals', () => {
@@ -161,22 +162,22 @@ describe('generateInventorySummaryCsv', () => {
 
 describe('generateInventorySummaryPdf', () => {
   it('renders a non-empty PDF buffer starting with the %PDF magic bytes for a mix of KG and PC rows', async () => {
-    const buffer = await generateInventorySummaryPdf({ page: 1, limit: 25 }, fullSplit, 'SM North');
+    const buffer = await generateInventorySummaryPdf(fullSplit, 'SM North');
 
     expect(buffer.length).toBeGreaterThan(0);
     expect(buffer.subarray(0, 5).toString('utf-8')).toBe('%PDF-');
   });
 
   it('renders a non-empty, valid PDF with no rows in either table', async () => {
-    const buffer = await generateInventorySummaryPdf({ page: 1, limit: 25 }, split(), null);
+    const buffer = await generateInventorySummaryPdf(split(), null);
 
     expect(buffer.length).toBeGreaterThan(0);
     expect(buffer.subarray(0, 5).toString('utf-8')).toBe('%PDF-');
   });
 
   it('renders a larger PDF when items are excluded (the warning line adds content)', async () => {
-    const withoutWarning = await generateInventorySummaryPdf({ page: 1, limit: 25 }, fullSplit, 'SM North');
-    const withWarning = await generateInventorySummaryPdf({ page: 1, limit: 25 }, { ...fullSplit, excludedIngredientCount: 1 }, 'SM North');
+    const withoutWarning = await generateInventorySummaryPdf(fullSplit, 'SM North');
+    const withWarning = await generateInventorySummaryPdf({ ...fullSplit, excludedIngredientCount: 1 }, 'SM North');
 
     expect(withWarning.subarray(0, 5).toString('utf-8')).toBe('%PDF-');
     expect(withWarning.length).toBeGreaterThan(withoutWarning.length);

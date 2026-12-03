@@ -17,7 +17,7 @@ import type {
   ExportReadyPayload,
   ExportRequestInput,
 } from '@potato-corner/shared';
-import { expenseDisplayName, reportTypeDisplayName } from '@potato-corner/shared';
+import { expenseDisplayName, INVENTORY_SUMMARY_SCOPE, movementDisplayLabel, reportTypeDisplayName } from '@potato-corner/shared';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DataTable } from '@/components/shared/data-table/data-table';
 import { EmptyState } from '@/components/shared/feedback/empty-state';
@@ -47,7 +47,6 @@ import { ViewInventoryMovementProofDialog } from '@/components/shared/transactio
 import { ViewExpenseReceiptDialog, type ExpenseReceiptProofData } from '@/components/shared/transactions/view-expense-receipt-dialog';
 import { formatCurrency, formatDateTime } from '@/lib/utils';
 import { discountTypeOptions, mergeDiscountRows, summarizeDiscountProof } from '@/lib/discount-report';
-import { movementTypeLabel } from '@/lib/inventory-movement-labels';
 import { manilaToday, manilaDaysAgo } from '@/lib/manila-date';
 import { ATTENDANCE_RECORDS_REPORT_TAB, EXTRA_SUPPLIES_REPORT_TAB } from '@/lib/admin-report-redirect';
 import { useAuthStore } from '@/stores/auth.store';
@@ -139,11 +138,11 @@ const voidRefundColumns: ColumnDef<VoidRefundReportRow>[] = [
 function createInventoryMovementColumns(onViewProof: (row: InventoryMovementReportRow) => void): ColumnDef<InventoryMovementReportRow>[] {
   return [
     { accessorKey: 'branch_name', header: 'Branch' },
-    { accessorKey: 'ingredient_name', header: 'Ingredient' },
-    { id: 'movement_type', header: 'Type', cell: ({ row }) => movementTypeLabel(row.original.movement_type) },
+    { accessorKey: 'ingredient_name', header: 'Particulars' },
+    { id: 'movement_type', header: 'Movement', cell: ({ row }) => movementDisplayLabel(row.original) },
     {
       id: 'quantity_change',
-      header: 'Change',
+      header: 'Quantity Change',
       cell: ({ row }) => `${row.original.quantity_change > 0 ? '+' : ''}${row.original.quantity_change} ${row.original.unit}`,
     },
     {
@@ -191,16 +190,16 @@ function createInventoryMovementColumns(onViewProof: (row: InventoryMovementRepo
 // were silently dropped from this table entirely).
 const kgOrDash = (v: number | null) => (v === null ? '—' : v);
 const ingredientWeightKgColumns: ColumnDef<IngredientWeightKgRow>[] = [
-  { accessorKey: 'ingredient_name', header: 'Ingredient' },
+  { accessorKey: 'ingredient_name', header: 'Particulars' },
   { accessorKey: 'unit_code', header: 'Base Unit' },
-  { accessorKey: 'opening_stock', header: 'Beginning Stock (Beg.)' },
-  { accessorKey: 'consumed_today', header: 'Stock Used Today (Sales)' },
-  { accessorKey: 'consumed_this_month', header: 'Stock Used This Month (Sales)' },
-  { accessorKey: 'remaining', header: 'Remaining' },
-  { accessorKey: 'opening_stock_kg', header: 'Beginning Stock (KG)', cell: ({ row }) => kgOrDash(row.original.opening_stock_kg) },
-  { accessorKey: 'consumed_today_kg', header: 'Stock Used Today - Sales (KG)', cell: ({ row }) => kgOrDash(row.original.consumed_today_kg) },
-  { accessorKey: 'consumed_this_month_kg', header: 'Stock Used This Month - Sales (KG)', cell: ({ row }) => kgOrDash(row.original.consumed_this_month_kg) },
-  { accessorKey: 'remaining_kg', header: 'Remaining (KG)', cell: ({ row }) => kgOrDash(row.original.remaining_kg) },
+  { accessorKey: 'opening_stock', header: 'Beginning Today' },
+  { accessorKey: 'remaining', header: 'Current Stock' },
+  { accessorKey: 'consumed_today', header: 'Sales Usage Today' },
+  { accessorKey: 'consumed_this_month', header: 'Sales Usage This Month' },
+  { accessorKey: 'opening_stock_kg', header: 'Beginning Today (KG)', cell: ({ row }) => kgOrDash(row.original.opening_stock_kg) },
+  { accessorKey: 'remaining_kg', header: 'Current Stock (KG)', cell: ({ row }) => kgOrDash(row.original.remaining_kg) },
+  { accessorKey: 'consumed_today_kg', header: 'Sales Usage Today (KG)', cell: ({ row }) => kgOrDash(row.original.consumed_today_kg) },
+  { accessorKey: 'consumed_this_month_kg', header: 'Sales Usage This Month (KG)', cell: ({ row }) => kgOrDash(row.original.consumed_this_month_kg) },
   {
     id: 'status',
     header: 'Status',
@@ -213,11 +212,11 @@ const ingredientWeightKgColumns: ColumnDef<IngredientWeightKgRow>[] = [
 ];
 
 const packagingPcColumns: ColumnDef<PackagingPcRow>[] = [
-  { accessorKey: 'ingredient_name', header: 'Packaging' },
-  { accessorKey: 'opening_stock_pc', header: 'Beginning Stock (PC)' },
-  { accessorKey: 'consumed_today_pc', header: 'Stock Used Today - Sales (PC)' },
-  { accessorKey: 'consumed_this_month_pc', header: 'Stock Used This Month - Sales (PC)' },
-  { accessorKey: 'remaining_pc', header: 'Remaining (PC)' },
+  { accessorKey: 'ingredient_name', header: 'Particulars' },
+  { accessorKey: 'opening_stock_pc', header: 'Beginning Today (PC)' },
+  { accessorKey: 'remaining_pc', header: 'Current Stock (PC)' },
+  { accessorKey: 'consumed_today_pc', header: 'Sales Usage Today (PC)' },
+  { accessorKey: 'consumed_this_month_pc', header: 'Sales Usage This Month (PC)' },
 ];
 
 /** Mobile fallback for Ingredient Weight Consumption — the 11-column table is unusable under md, so small screens get one card per ingredient with the same fields instead. */
@@ -234,14 +233,14 @@ function IngredientWeightKgMobileCards({ rows }: { rows: IngredientWeightKgRow[]
           </div>
           <p className="text-xs text-muted-foreground">Base unit: {row.unit_code}</p>
           <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-            <div><p className="text-xs text-muted-foreground">Beginning Stock (Beg.)</p><p>{row.opening_stock}</p></div>
-            <div><p className="text-xs text-muted-foreground">Stock Used Today (Sales)</p><p>{row.consumed_today}</p></div>
-            <div><p className="text-xs text-muted-foreground">Stock Used This Month (Sales)</p><p>{row.consumed_this_month}</p></div>
-            <div><p className="text-xs text-muted-foreground">Remaining</p><p>{row.remaining}</p></div>
-            <div><p className="text-xs text-muted-foreground">Beg. (KG)</p><p>{kgOrDash(row.opening_stock_kg)}</p></div>
-            <div><p className="text-xs text-muted-foreground">Used Today (KG)</p><p>{kgOrDash(row.consumed_today_kg)}</p></div>
-            <div><p className="text-xs text-muted-foreground">Used Month (KG)</p><p>{kgOrDash(row.consumed_this_month_kg)}</p></div>
-            <div><p className="text-xs text-muted-foreground">Remaining (KG)</p><p>{kgOrDash(row.remaining_kg)}</p></div>
+            <div><p className="text-xs text-muted-foreground">Beginning Today</p><p>{row.opening_stock}</p></div>
+            <div><p className="text-xs text-muted-foreground">Current Stock</p><p>{row.remaining}</p></div>
+            <div><p className="text-xs text-muted-foreground">Sales Usage Today</p><p>{row.consumed_today}</p></div>
+            <div><p className="text-xs text-muted-foreground">Sales Usage This Month</p><p>{row.consumed_this_month}</p></div>
+            <div><p className="text-xs text-muted-foreground">Beginning Today (KG)</p><p>{kgOrDash(row.opening_stock_kg)}</p></div>
+            <div><p className="text-xs text-muted-foreground">Current Stock (KG)</p><p>{kgOrDash(row.remaining_kg)}</p></div>
+            <div><p className="text-xs text-muted-foreground">Sales Usage Today (KG)</p><p>{kgOrDash(row.consumed_today_kg)}</p></div>
+            <div><p className="text-xs text-muted-foreground">Sales Usage This Month (KG)</p><p>{kgOrDash(row.consumed_this_month_kg)}</p></div>
           </div>
         </div>
       ))}
@@ -257,10 +256,10 @@ function PackagingPcMobileCards({ rows }: { rows: PackagingPcRow[] }) {
         <div key={row.ingredient_id} className="rounded-xl border border-border/60 bg-card p-4 shadow-panel">
           <p className="truncate font-medium">{row.ingredient_name}</p>
           <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-            <div><p className="text-xs text-muted-foreground">Beg. (PC)</p><p>{row.opening_stock_pc}</p></div>
-            <div><p className="text-xs text-muted-foreground">Used Today (PC)</p><p>{row.consumed_today_pc}</p></div>
-            <div><p className="text-xs text-muted-foreground">Used Month (PC)</p><p>{row.consumed_this_month_pc}</p></div>
-            <div><p className="text-xs text-muted-foreground">Remaining (PC)</p><p>{row.remaining_pc}</p></div>
+            <div><p className="text-xs text-muted-foreground">Beginning Today (PC)</p><p>{row.opening_stock_pc}</p></div>
+            <div><p className="text-xs text-muted-foreground">Current Stock (PC)</p><p>{row.remaining_pc}</p></div>
+            <div><p className="text-xs text-muted-foreground">Sales Usage Today (PC)</p><p>{row.consumed_today_pc}</p></div>
+            <div><p className="text-xs text-muted-foreground">Sales Usage This Month (PC)</p><p>{row.consumed_this_month_pc}</p></div>
           </div>
         </div>
       ))}
@@ -292,7 +291,7 @@ const REPORT_GROUPS: { category: string; reports: { value: string; label: string
     category: 'Finance',
     reports: [
       { value: 'FINANCIAL_SUMMARY', label: 'Financial Summary' },
-      { value: 'DAILY_SALES', label: 'Daily Sales Report (DSR)' },
+      { value: 'DAILY_SALES', label: reportTypeDisplayName('DAILY_SALES') },
       { value: 'EXPENSES', label: 'Expenses' },
     ],
   },
@@ -762,6 +761,9 @@ function AdminReportsPageContent() {
                   tone="warning"
                 />
               </div>
+              {movementAction === 'ADJUSTMENT_OUT' && (
+                <p className="my-2 text-sm text-muted-foreground">This filter includes Extra Supplies Usage, shown separately in the Movement column.</p>
+              )}
               <DataTable
                 stickyHeader
                 columns={createInventoryMovementColumns(setMovementProofRow)}
@@ -780,13 +782,14 @@ function AdminReportsPageContent() {
                 <EmptyState title="Select a branch" description="Choose a branch above to view this report." />
               ) : inventorySummary.isError ? <ErrorState retry={() => inventorySummary.refetch()} /> : <>
               <ReportLastUpdated timestamp={inventorySummary.data?.generated_at} isLoading={inventorySummary.isLoading} />
+              <p className="mt-2 text-sm text-muted-foreground">{INVENTORY_SUMMARY_SCOPE} The dates above apply to period reports.</p>
               {(() => {
                 const ingredientWeightKg = inventorySummary.data?.ingredient_weight_kg ?? [];
                 const packagingPc = inventorySummary.data?.packaging_pc ?? [];
                 const excludedCount = inventorySummary.data?.excluded_ingredient_count ?? 0;
                 return (
                   <>
-                    <h3 className="mt-6 mb-2 text-sm font-semibold text-foreground">Ingredient Stock Used (KG)</h3>
+                    <h3 className="mt-6 mb-2 text-sm font-semibold text-foreground">Ingredient Inventory (KG)</h3>
                     {!isDesktop && !inventorySummary.isLoading && ingredientWeightKg.length > 0 ? (
                       <IngredientWeightKgMobileCards rows={ingredientWeightKg} />
                     ) : (
@@ -795,7 +798,7 @@ function AdminReportsPageContent() {
                         columns={ingredientWeightKgColumns}
                         data={ingredientWeightKg}
                         isLoading={inventorySummary.isLoading}
-                        emptyState={<EmptyState title="No weighable ingredients" description="No KG-convertible ingredients at this branch." />}
+                        emptyState={<EmptyState title="No ingredient inventory" description="No non-count inventory items at this branch." />}
                       />
                     )}
                     {excludedCount > 0 && (
@@ -804,7 +807,7 @@ function AdminReportsPageContent() {
                       </p>
                     )}
 
-                    <h3 className="mt-6 mb-2 text-sm font-semibold text-foreground">Packaging Stock Used (PC)</h3>
+                    <h3 className="mt-6 mb-2 text-sm font-semibold text-foreground">Packaging Inventory (PC)</h3>
                     {!isDesktop && !inventorySummary.isLoading && packagingPc.length > 0 ? (
                       <PackagingPcMobileCards rows={packagingPc} />
                     ) : (

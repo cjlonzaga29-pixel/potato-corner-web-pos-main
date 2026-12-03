@@ -12,7 +12,7 @@ const reportInputs = new Set<string>(['begin', ...stockComponents]);
 export const dsrMovementSelect = {
   id: true, inventoryItemId: true, inventoryItem: { select: { name: true, baseUnit: { select: { id: true, code: true } }, category: { select: { code: true } } } },
   unitId: true, unit: { select: { code: true } }, quantityChange: true, movementType: true, referenceType: true, referenceId: true,
-  performedByUserId: true, performedByName: true, quantityBefore: true, quantityAfter: true, createdAt: true,
+  performedByUserId: true, performedByName: true, processedBy: true, quantityBefore: true, quantityAfter: true, createdAt: true,
   unitCost: true, totalCost: true, enteredQuantity: true, enteredUnitId: true,
 } as const satisfies Prisma.InventoryStockMovementSelect;
 
@@ -64,9 +64,13 @@ export async function readStockAnchors(tx: Prisma.TransactionClient, branch: str
   if (!items.length) return [];
   const boundary = before.toISOString().slice(0, -1);
   const ids = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-    SELECT DISTINCT ON (inventory_item_id) id FROM inventory_stock_movements
-    WHERE branch_id = ${branch} AND created_at < ${boundary}::timestamp AND inventory_item_id IN (${Prisma.join(items)})
-    ORDER BY inventory_item_id, created_at DESC, id DESC
+    WITH latest AS (
+      SELECT inventory_item_id, MAX(created_at) AS time FROM inventory_stock_movements
+      WHERE branch_id = ${branch} AND created_at < ${boundary}::timestamp AND inventory_item_id IN (${Prisma.join(items)})
+      GROUP BY inventory_item_id
+    )
+    SELECT m.id FROM inventory_stock_movements m JOIN latest ON latest.inventory_item_id = m.inventory_item_id AND latest.time = m.created_at
+    WHERE m.branch_id = ${branch}
   `);
   return tx.inventoryStockMovement.findMany({ where: { id: { in: ids.map(({ id }) => id) } }, orderBy: { id: 'asc' }, select: dsrMovementSelect });
 }
@@ -76,7 +80,7 @@ export async function compileStock(tx: Prisma.TransactionClient, movements: Move
   const rows: DsrRow[] = [];
   const blockers: string[] = [];
   const groups = group(movements, (row) => row.inventoryItemId);
-  const opening = new Map(anchors.map((row) => [row.inventoryItemId, row]));
+  const opening = group(anchors, (row) => row.inventoryItemId);
   const conversions = new Map<string, Prisma.Decimal>();
   for (const [itemId, records] of groups) {
     const first = records[0];
@@ -85,19 +89,19 @@ export async function compileStock(tx: Prisma.TransactionClient, movements: Move
     const id = `stock.${itemId}.${baseUnit.id}`;
     const section = sections.get(category?.code ?? '') ?? 'UNMAPPED';
     rows.push({ id, section, name, unit: baseUnit.code, unitId: baseUnit.id, kind: 'stock' });
-    const anchor = opening.get(itemId);
+    const currentAnchors = opening.get(itemId) ?? [];
     const normalize = async (row: Movement) => {
       if (!row.unitId) throw new UnitConversionError('MISSING_LEDGER_UNIT', 'A ledger movement has no unit.');
       const key = `${itemId}.${row.unitId}`;
       let factor = conversions.get(key);
       if (!factor) {
         factor = await convertQuantity(1, row.unitId, baseUnit.id, itemId, tx);
-        if (!factor.isPositive()) throw new UnitConversionError('INVALID_LEDGER_UNIT', 'A ledger conversion must be positive.');
+        if (!factor.isFinite() || !factor.gt(0)) throw new UnitConversionError('INVALID_LEDGER_UNIT', 'A ledger conversion must be finite and positive.');
         conversions.set(key, factor);
       }
       const before = row.quantityBefore.times(factor).toDecimalPlaces(3);
       const after = row.quantityAfter.times(factor).toDecimalPlaces(3);
-      const consistent = row.quantityBefore.plus(row.quantityChange).eq(row.quantityAfter);
+      const consistent = before.gte(0) && after.gte(0) && row.quantityBefore.plus(row.quantityChange).eq(row.quantityAfter);
       return { row, before, after, delta: after.minus(before), consistent };
     };
     const totals = Object.fromEntries(stockComponents.map((key) => [key, new Decimal(0)])) as Record<Component, Prisma.Decimal>;
@@ -106,8 +110,10 @@ export async function compileStock(tx: Prisma.TransactionClient, movements: Move
     let valid = true;
     try {
       const ledger = await Promise.all(records.map(normalize));
-      const prior = anchor ? await normalize(anchor) : undefined;
-      valid = prior?.consistent !== false;
+      const boundary = await Promise.all(currentAnchors.map(normalize));
+      const terminal = boundary.length <= 1 ? boundary : boundary.filter((entry) => !boundary.some((other) => other !== entry && other.before.eq(entry.after)));
+      const prior = terminal[0];
+      valid = boundary.every((entry) => entry.consistent) && (!boundary.length || terminal.length === 1);
       end = prior?.after;
       for (const batch of group(ledger, ({ row }) => row.createdAt.getTime()).values()) {
         const remaining = [...batch];
@@ -121,7 +127,9 @@ export async function compileStock(tx: Prisma.TransactionClient, movements: Move
           remaining.splice(remaining.indexOf(next), 1);
           const key = component(next.row);
           const delta = negative.has(key) ? next.delta.negated() : next.delta;
-          valid &&= next.consistent && (signed.has(key) || !delta.isNegative());
+          const rawDirectionValid = next.row.movementType === 'ADJUSTMENT_OUT' ? next.delta.lte(0)
+            : next.row.movementType === 'ADJUSTMENT_IN' || next.row.movementType === 'SALE_REVERSAL' ? next.delta.gte(0) : true;
+          valid &&= next.consistent && rawDirectionValid && (signed.has(key) || !delta.isNegative());
           start ??= next.before;
           end = next.after;
           totals[key] = totals[key].plus(delta);

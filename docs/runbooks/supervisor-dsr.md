@@ -1,51 +1,74 @@
 # Supervisor Daily Sales Report
 
-Supervisor → Reports → DSR opens the paper form for an assigned branch. Admin → Reports → Daily Sales Report reads the same finalized versions and PDF endpoint. Admin has no draft mutation access. Staff and branch accounts have no DSR access.
+Open Supervisor → Reports → DSR for an assigned branch. Admin → Reports → Daily Sales Report reads the same finalized JSON, PDF and CSV by branch, date and version. Report edits, source acceptance and finalization require Supervisor branch access.
 
-## Dates and source mapping
+## Business day and evidence
 
-Business dates use local midnight through the next midnight in Asia/Manila. The server paginates distinct dates with sales, refund or void events, expenses, Extra Supplies, inventory movements, effective attendance, legacy closed-shift evidence, or a saved report. The first page includes today. A date filter can show **No Activity** for a specific past date. **In Progress** applies to the current Manila date with activity, **Needs Review** to prior activity and unfinished reports, and **Finalized** to the latest saved version when there is no active revision. No Activity is limited to the supported sources and does not certify historical coverage.
+One report covers each Asia/Manila calendar date from midnight through the next midnight. An elapsed date and Supervisor review are sufficient to finalize. The date list includes activities from retail sales and their reversal actions, Extra Supplies, expenses, cash events, stock, attendance, closing shifts and saved reports. Open shifts that prevent reconciling cash, missing effective clock-outs, pending sale deductions and inconsistent stock balances are shown explicitly. Required evidence is checked again at finalization.
 
-| Source | Date and reporting basis |
+| Source | Date and attribution |
 | --- | --- |
-| Sales | The server's stored `transactions.created_at` is the reporting date, including offline entries. The server does not retain a verified independent offline occurrence date for this purpose. Completed retail tender totals use `total_amount` after recorded discounts. Gross paper product lines use frozen checkout prices, product and variant IDs, quantities and amounts. |
-| Refunds and voids | Each action is disclosed on its own `refunded_at` or `voided_at` date. The original disqualified sale is already excluded from its original date's completed retail totals. Action amounts are informational and do not reduce those totals a second time. |
-| Expenses | `incurred_at` controls inclusion. Entry time and maker are retained in evidence. Store Expenses totals each expense record once. Expense detail expands per record and preserves its type ID and stored type name. |
-| Extra Supplies | Immutable free and paid issues and their snapshot lines use their posted `created_at`. Paid collections are reconciled to issue headers, shown separately from retail sales, and included once in Total collections. Neither carrying cost nor expense is assumed for a collection. Canonical inventory movements already contain stock outflows, so the issue lines are not added again to Usage. |
-| Inventory | Movements use stored `created_at`. Canonical rows group by inventory item and recorded unit ID. Delivery sums receiving. Usage sums recorded gross sale outflows and identified extra-supply outflows for supplies. Reversals, transfers and other adjustments remain separate evidence. Legacy activity is disclosed without summing it over the canonical projection. Current stock is not used to fabricate historical quantities. |
-| Crew | Effective server attendance spans each day it touches. A missing end is scoped to the clock-in date and remains unavailable. Overnight times show the actual local date when it differs from the report date. Checkout and extra-supply snapshot names are retained where available. Attendance and sources without a name snapshot use the person/item name available at capture time. Previously published names remain frozen. |
-| Cash On Hand | A consistent closing count on the same Manila date is the supported count source. Earlier floats and sales/expenses are not used. Recorded cash activity with a missing count, inconsistent denominations or unresolved shift evidence blocks finalization. A day with no cash activity can publish with the drawer field unavailable. |
+| Retail sale | Use the separately saved offline client occurrence timestamp when present. Keep server entry time in evidence. Online sales and legacy offline sales with no stored occurrence use server entry, with a legacy coverage note. A client occurrence timestamp is reported as recorded and does not independently attest to the device clock. |
+| Refund or void | Show the financial action on its recorded action date. Completed retail sales and gross lines exclude disqualified sales. The inventory effect comes only from a recorded stock ledger movement. |
+| Stock | Use the actual canonical ledger posting time, including delayed deduction workers. A sale and its later physical deduction can therefore appear on different dates. Retain the transaction reference and both kinds of evidence. |
+| Expense and drawer event | Use expense incurred date and drawer event occurrence time. Evidence keeps both entry timestamps and actors. |
+| Crew | Show actual effective clock-in/out timestamps in Manila, with the separate date when it differs. Day Hours is only the overlap with the report window, so an overnight interval allocates its hours once. A missing effective end stays unavailable. Administrative termination is an effective end when ordinary clock-out is absent. |
 
-## Editing and publication
+Late or revised evidence appears in the source review panel. On finalized reports it is marked New records available and requires an explicit revision after review.
 
-The stored baseline records source IDs, timestamps, attribution, source facts and fingerprints. The live source check lists added, edited and removed records. Supervisors explicitly accept the newest candidate. Corrections retain their original audit values and remain attached to their exact field ID. A removed field with an active correction requires a revert. Older draft IDs may need a revert and re-entry when accepting a baseline with newly distinguished source IDs. Historical snapshots retain their original data and version.
+## Inventory quantities and valuation
 
-Reasons and actor/time are required for corrections, exclusion, restoration and manual lines. Manual lines carry a section, unit and report-only quantity and do not alter source totals or provide missing evidence. Expense and supply adjustments recalculate their reported totals from included rows. Product exclusions affect reported gross product lines. Retail tender stays a separate measure because no policy allocates discounts, refunds or settlement adjustments to excluded product rows. Corrections do not change source transactions, attendance, balances, or expenses. Screen and PDF show comparisons for changed totals, and an asterisk identifies report-only cell corrections.
+The main paper columns are retained. The reconciliation appendix lists the approved components individually for each item with recorded daily stock movements, followed by subtotals grouped by paper section and normalized unit ID. The ledger uses the latest prior atomic movement balance when available and checks it against the first movement of the day. Where the record starts on the report date, the first atomic movement's recorded before-balance is the opening evidence. Each before + signed change must equal after, and successive movement balances must match. Equal posting times require an unambiguous balance chain. The report never reads today's live quantity as a historical endpoint. Legacy-path activity without verified canonical coverage, missing units and broken chains block stock publication.
 
-Publication verifies live sources and blockers in the same serializable transaction as the append-only finalization. A report revision advances the version. A retry against the original sequence returns the already published version. Late activity remains writable and appears as **New records available** on the finalized report. Admin sees the latest published version and prior versions even while a Supervisor draft is open.
+| Component | Canonical ledger mapping |
+| --- | --- |
+| Delivery and Transfer In | Positive RECEIVING and TRANSFER_IN respectively. A branch transfer reference can have a leg at each branch. The report includes the leg recorded at the selected branch. |
+| Pullout | Magnitude of TRANSFER_OUT plus ADJUSTMENT_OUT with a typed stock_return or stock_removal reference and an ID. The latter are the explicit return and removal reasons on the universal inventory adjustment path. Free-text notes and generic supplier-error adjustments do not establish a pullout. |
+| Sales Usage and Extra Supplies Usage | Magnitudes of SALE and ADJUSTMENT_OUT referenced to an extra_supply_issue. Issue detail and collections are separate evidence. |
+| Waste | Magnitude of WASTE. |
+| Signed Adjustments | Other ADJUSTMENT_IN and ADJUSTMENT_OUT, plus the recorded PHYSICAL_COUNT variance. The physical count movement remains supporting evidence. |
+| Stock Reversals and Other Ledger Changes | SALE_REVERSAL is a separate signed component. Unclassified ledger types use a separately disclosed signed component. A financial refund alone has no stock quantity effect. |
 
-## Owner decisions
+**Total Before Usage = Beginning + Delivery + Transfer In − Pullout.**
 
-- **Pull out and Total**. Confirm which recorded movement categories enter Pull out and the signs in Total. Possible policies distinguish transfers from waste, or map selected operational events explicitly. Stock publication requires an approved mapping and a verifiable source of beginning and ending counts, such as signed opening/closing counts or a validated historical ledger rule.
-- **Stock valuation**. Choose carrying cost, purchase cost, or a separate presentation. Existing product checkout selling prices stay separate.
-- **Platform and expense lines**. Confirm a mapping from explicit settlement/payment identities and expense type IDs. Define withheld fees and salary/cash advance treatment before adding any net settlement or expense calculation.
-- **Day boundary**. Verify whether elapsed Manila day plus review is sufficient or requires an authoritative branch close, what counts as a day-end drawer record, and how to represent unavailable offline occurrence dates. A historic shift close is supporting evidence, not an independent branch day-close event.
+**Ending = Total Before Usage − Sales Usage − Extra Supplies Usage − Waste + Signed Adjustments + Stock Reversals + Other Ledger Changes.**
 
-Unmapped products and stock are displayed in the Unmapped appendix and require a paper mapping before publication. Excluding a row or entering a manual value cannot bypass missing required source evidence or policy configuration.
+Canonical quantities normally have the item's base unit. Where an alternate ledger unit exists, the report uses the existing item-specific or global direct/inverse conversion and checks normalized balances at the ledger's precision. Missing or invalid conversion prevents reconciliation. Section totals preserve unit IDs, including units with similar labels. The worksheet groups product lines by stable product, variant and frozen unit price. Expense subtotals group by stable Expense Type ID or legacy category. Historical names on included records stay visible.
 
-## Migration and local verification
+Stock movement value is the sum of signed historical line costs, using a historical movement's unit-cost snapshot only when its line cost is absent. Increases are positive and reductions negative. It is distinct from gross product lines, retail sales after discounts, expenses and collections. Missing cost makes the affected total unavailable, while a recorded zero remains zero. This movement-cost total does not provide a valuation of the opening or closing stock balance. Current inventory cost is never substituted. Extra Supplies displays historical issue quantity, inventory cost and, for paid issues, collections. A saved configured supply cost is disclosed separately and does not qualify as historical inventory cost.
 
-The follow-up migration widens only the DSR event-kind constraint to accept append-only row changes. It preserves the database trigger and unique finalization index. Apply it before enabling the updated DSR writes. The local rehearsal applies the checked-in constraint DDL to a populated disposable shadow copy of the prior event table. If a rollback is needed after row changes have been recorded, retain the widened constraint and keep DSR editing and publication paused under the old app until the compatible reader/writer is restored. The prior constraint can be reinstated only if there are no row changes. Never delete or rewrite finalized events to roll back.
+## Retail, expenses and physical cash
 
-From the workspace root, run these sequentially. The harness uses loopback, disposable PostgreSQL, generated test credentials, and sanitized logs in `.turbo`.
+Sales channels use the explicitly saved checkout channel, including POS, Foodpanda, Grab and Other. Untagged history is Unknown. Payment methods come from the existing payment field and include Cash, GCash, Maya and Other. Card currently has no distinct tender code. No independent platform settlement ledger or verified mapping to the old fee, advance and salary labels is available. The report shows the channel and payment breakdowns separately and does not add a later settlement to sales. A new channel can be supplied by a checkout client through the optional sales_channel API field. The checkout screen has no channel selector.
+
+The expense form records Paid from when known, with an explicit Unknown choice. Existing expenses with no saved funding remain unknown. A linked cash-out provides supporting evidence for its expense. Digital and outside-drawer expenses stay in Store Expenses and never reduce expected physical cash. Free supplies do not create a cash expense.
+
+**Expected cash = first verified opening float + recorded cash receipts + cash in − recorded cash refunds − cash sale voids − drawer-funded expenses − other recorded cash out.** Cash receipts include cash-paid supplies once. Cash refunds and voids reduce cash once at their action timestamp after their original receipt was counted at its occurrence. A platform sale marked Cash requires recorded tender evidence before inclusion as a drawer receipt. A linked cash-out is allocated to drawer expense on its cash occurrence date and excluded from other cash out. Source cash in/out is recorded through POST /api/cash/drawer-events by an authorized Admin or assigned Supervisor using a stable UUID, reason and occurrence timestamp. This endpoint is separate from report editing. Cash events are append-only, and a linked expense can be attached once.
+
+The first opening float is included once. Later shifts require a counted close and a matching next opening, with any intervening recorded cash events applied once. Missing opening, unresolved shifts, unknown expense funding, contradictory links or activity before opening leave the expectation incomplete. Counted Cash is the real recorded closing denomination count. Variance is Counted Cash − Expected Cash when both cover the same activity. A count before later cash activity is disclosed and requires review. Denominations changed in the report are assertions, and they never alter Counted Cash, source expense funding, expected cash or variance.
+
+## Editing, versions and access
+
+The existing draft keeps a baseline, candidate source update and append-only reason, actor and timestamp for corrections, Include/Exclude/Restore and manual report-only rows. Calculated fields recompute from editable report inputs. Dimensions, time allocation, source cash facts and captured costs remain tied to source evidence. Screens and exports distinguish recorded and reported values. A correction, omitted row or manual zero cannot satisfy missing source evidence.
+
+New snapshots use calculation policy 2. Existing finalized snapshots keep policy 1 and their original values and layout wherever possible. A revision of an older report must explicitly accept policy 2 evidence. An active correction tied to a removed or newly calculated field must be reverted before publication. Admin only reads finalized versions. The server uses serializable finalization and recorded sequence checks, including retries after a lost response.
+
+## Migration, rollout and rollback
+
+Apply 20261203150000_dsr_calculation_evidence before starting a compatible API. It adds nullable client occurrence and channel fields to transactions, nullable funding to expenses, and a guarded drawer cash event table. Existing operational rows and report snapshots are preserved. No backfill is required. The earlier row-change migration remains a prerequisite. The disposable rehearsal applies the checked-in new DDL against populated pre-policy example tables and checks that legacy values survive and new fields stay null.
+
+After policy 2 or drawer evidence exists, retain the additive schema on rollback. An older API can continue its preexisting operations, but pause DSR policy 2 publication and export through older readers until a compatible API and web app are restored. Old readers do not render the policy 2 reconciliation appendices. Dropping the new columns or table after capture would lose evidence. Preserve immutable finalizations and drawer events.
+
+## Local verification
+
+Run the following sequentially from the workspace root. The harness uses loopback, generated local fixtures and disposable PostgreSQL. It writes sanitized logs to .turbo.
 
 ```powershell
 node apps/api/scripts/verify-dsr-local.cjs --build-web
+node apps/api/node_modules/typescript/bin/tsc -p apps/api/tsconfig.json
 node apps/api/scripts/verify-dsr-local.cjs --browser --regression
 ```
 
-The second command uses the production Webpack build via `next start`. Windows defaults to installed Edge. Set `DSR_BROWSER_CHANNEL` to override the browser channel. Browser captures use the synthetic fixture and save into `supervisor-dsr-followup-evidence`.
+The browser check serves the production Webpack build through next start and imports the compiled Express app. Windows defaults to installed Edge. Set DSR_BROWSER_CHANNEL to use another local browser. For offline Webpack verification, DSR_INTER_FONT can point at a cached Inter Latin variable font file.
 
-For an offline build check, `DSR_INTER_FONT` can point to a cached Inter Latin variable `.woff2` file. The harness copies the font outside `.next` and supplies that local asset to Next's font loader while running the same production Webpack build.
-
-The [follow-up verification record](supervisor-dsr-followup-evidence/README.md) contains the tested commits, results, browser captures, and PDFs.
+The [prior handoff](supervisor-dsr-followup-evidence/README.md) records validation for the earlier policy.

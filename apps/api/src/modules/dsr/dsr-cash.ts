@@ -21,7 +21,7 @@ function verifiedCount(shift: Shift | undefined, type: 'opening' | 'closing') {
 
 export function compileDrawer(input: {
   range: { gte: Date; lt: Date }; shifts: Shift[]; sales: Amount[]; refunds: Amount[]; voids: Amount[];
-  supplyCash: Prisma.Decimal; expenses: Expense[]; events: CashEvent[];
+  supplyCash: Prisma.Decimal; expenses: Expense[]; events: CashEvent[]; cashTimes: Date[];
 }) {
   const { range, shifts, expenses, events } = input;
   const fields: Record<string, DsrField> = {};
@@ -36,14 +36,18 @@ export function compileDrawer(input: {
   const refunds = sum(input.refunds.filter((row) => row.paymentMethod === 'cash'), (row) => row.totalAmount);
   const voids = sum(input.voids.filter((row) => row.paymentMethod === 'cash'), (row) => row.totalAmount);
   const cashIn = sum(events.filter((row) => row.direction === 'cash_in'), (row) => row.amount);
-  const cashOut = sum(events.filter((row) => row.direction === 'cash_out'), (row) => row.amount);
-  const expenseCash = sum(expenses.filter((row) => row.funding === 'drawer' && !row.drawerCashEvent), (row) => row.amount);
+  const cashOut = sum(events.filter((row) => row.direction === 'cash_out' && !row.expense), (row) => row.amount);
+  const linkedCashOut = sum(events.filter((row) => row.direction === 'cash_out' && row.expense), (row) => row.amount);
+  const expenseCash = sum(expenses.filter((row) => row.funding === 'drawer' && !row.drawerCashEvent), (row) => row.amount).plus(linkedCashOut);
   const unknown = expenses.some((row) => !row.funding && !row.drawerCashEvent);
   const invalidLink = events.some((row) => row.expense && (row.expense.branchId !== row.branchId ||
     (row.expense.funding != null && row.expense.funding !== 'drawer') || !row.expense.amount.eq(row.amount)));
   const collections = sales.plus(input.supplyCash);
   const cashActivity = [collections, refunds, voids, cashIn, cashOut, expenseCash].some((amount) => !amount.isZero());
   const unresolved = chronological.some((shift) => !['closed', 'flagged'].includes(shift.status));
+  const beforeOpening = first && input.cashTimes.some((time) => time < first.startedAt);
+  const closingTime = last?.closedAt;
+  const afterClosing = closingTime && input.cashTimes.some((time) => time > closingTime);
   const floatContinuous = chronological.slice(1).every((shift, index) => {
     const prior = chronological[index];
     const counted = verifiedCount(prior, 'closing');
@@ -54,7 +58,7 @@ export function compileDrawer(input: {
     const net = sum(between, (row) => row.direction === 'cash_out' ? row.amount.negated() : row.amount);
     return counted.total.plus(net).eq(next.total);
   });
-  const expected = opening && !unknown && !invalidLink && !unresolved && floatContinuous
+  const expected = opening && !beforeOpening && !unknown && !invalidLink && !unresolved && floatContinuous
     ? opening.total.plus(collections).plus(cashIn).minus(refunds).minus(voids).minus(expenseCash).minus(cashOut) : null;
   const money = (key: string, label: string, value: Prisma.Decimal | null) => { fields[key] = { label, value: value?.toFixed(2) ?? null }; };
   money('drawerOpening', 'Opening Cash', opening?.total ?? null);
@@ -66,13 +70,15 @@ export function compileDrawer(input: {
   money('drawerCashOut', 'Recorded Cash Out', cashOut);
   money('drawerExpected', 'Expected Cash on Hand', expected);
   money('drawerCounted', 'Counted Cash', closing?.total ?? null);
-  money('drawerVariance', 'Drawer Variance', closing && expected ? closing.total.minus(expected) : null);
+  money('drawerVariance', 'Drawer Variance', closing && expected && !afterClosing ? closing.total.minus(expected) : null);
   if (!expected && (cashActivity || shifts.length || expenses.length)) {
     if (!opening) notes.push('Cash reconciliation incomplete. No verified opening count at the Manila day boundary or first shift.');
     if (unknown) notes.push('Cash reconciliation incomplete. At least one expense has unknown funding.');
     if (unresolved || !floatContinuous) notes.push('Cash reconciliation incomplete. Shift closure or float handoff evidence is incomplete.');
   }
-  if (cashActivity && (!closing || unresolved)) blockers.push('Cash activity requires a recorded closing drawer count and resolved shifts.');
+  if (beforeOpening) notes.push('Cash reconciliation incomplete. Cash activity occurred before the first verified opening count.');
+  if (afterClosing) notes.push('Cash activity occurred after the displayed count. A count covering the later activity is required.');
+  if (cashActivity && (!closing || unresolved || afterClosing)) blockers.push('Cash activity requires a recorded closing drawer count and resolved shifts.');
   if (invalidLink) blockers.push('A recorded cash-out conflicts with the branch, funding or amount of its linked expense.');
   for (const denomination of DSR_DENOMINATIONS) {
     const count = closing?.rows.find((entry) => entry.denomination.eq(denomination))?.count ?? 0;

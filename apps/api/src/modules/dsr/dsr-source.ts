@@ -180,6 +180,7 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
     'Sales channels and payment methods are separate. Store Expenses includes each recorded expense once.',
     'Stock movement date is the ledger posting date. A delayed sale deduction remains on that posting date.',
     'Stock costs use historical snapshots. Missing cost remains unavailable.',
+    'Denomination edits are report-only assertions. Counted Cash preserves the recorded source count.',
   ];
   if (legacyMovements.length) {
     notes.push('Legacy inventory activity is listed in evidence. Its relationship to the canonical ledger is unverified.');
@@ -236,6 +237,10 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
   }
 
   const anchors = await readStockAnchors(tx, branchId, range.gte, movements);
+  const saleReferences = [...new Set(movements.flatMap((row) => row.referenceType === 'transaction' && row.referenceId ? [row.referenceId] : []))];
+  const movementSales = new Map((saleReferences.length ? await tx.transaction.findMany({
+    where: { branchId, id: { in: saleReferences } }, select: { id: true, createdAt: true, clientOccurredAt: true, refundedAt: true, voidedAt: true },
+  }) : []).map((sale) => [sale.id, sale]));
   const stock = await compileStock(tx, movements, anchors, inventorySections);
   Object.assign(fields, stock.fields);
   rows.push(...stock.rows);
@@ -258,10 +263,11 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
     for (const entry of issue.lines) {
       const id = `supply.${entry.id}`;
       rows.push({ id, section: 'OTHERS SUPPLIES', name: entry.supplyName, unit: entry.issueUnitName, kind: 'supply',
-        detail: `${issue.kind === 'paid' ? 'Paid' : 'Free'} · ${entry.quantity} issued · ${issue.referenceNumber}`,
+        detail: `${issue.kind === 'paid' ? 'Paid' : 'Free'} · ${entry.quantity} issued · ${issue.referenceNumber}${entry.costSource === 'configured' && entry.lineCost != null ? ` · Configured cost PHP ${entry.lineCost.toFixed(4)}` : ''}`,
         tender: issue.kind === 'paid' ? issue.paymentMethod ?? undefined : undefined, supplyKind: issue.kind });
-      fields[`${id}.inventoryCost`] = { label: `${entry.supplyName} · historical inventory cost`, value: entry.lineCost?.toFixed(4) ?? null,
-        note: entry.lineCost == null ? 'Inventory cost was not recorded.' : undefined };
+      const historicalCost = entry.costSource === 'inventory' ? entry.lineCost?.toFixed(4) ?? null : null;
+      fields[`${id}.inventoryCost`] = { label: `${entry.supplyName} · historical inventory cost`, value: historicalCost,
+        note: historicalCost == null ? 'Inventory cost was not recorded.' : undefined };
       fields[`${id}.price`] = { label: `${entry.supplyName} · issue unit price`, value: entry.unitPrice?.toFixed(2) ?? null };
       fields[`${id}.amount`] = { label: `${entry.supplyName} · ${issue.referenceNumber} · collection`, value: entry.lineAmount.toFixed(2), edit: issue.kind === 'paid' ? 'money' : undefined };
     }
@@ -272,9 +278,18 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
 
   const recordedInDrawer = (sale: Pick<(typeof sales)[number], 'paymentMethod' | 'salesChannel' | 'amountTendered' | 'totalAmount'>) =>
     sale.paymentMethod !== 'cash' || !sale.salesChannel || sale.salesChannel === 'pos' || (sale.amountTendered != null && sale.amountTendered.gte(sale.totalAmount));
-  const drawer = compileDrawer({ range, shifts, sales: sales.filter(recordedInDrawer), refunds: refunds.filter(recordedInDrawer),
-    voids: voids.filter(recordedInDrawer), expenses, events: cashEvents,
-    supplyCash: sum(supplies.filter((issue) => issue.kind === 'paid' && issue.paymentMethod === 'cash'), (issue) => issue.amountCollected) });
+  const physicalSales = sales.filter(recordedInDrawer);
+  const physicalRefunds = refunds.filter(recordedInDrawer);
+  const physicalVoids = voids.filter(recordedInDrawer);
+  const physicalSupplies = supplies.filter((issue) => issue.kind === 'paid' && issue.paymentMethod === 'cash');
+  const cashTimes = [
+    ...physicalSales.filter((sale) => sale.paymentMethod === 'cash').map((sale) => sale.clientOccurredAt ?? sale.createdAt),
+    ...physicalRefunds.filter((sale) => sale.paymentMethod === 'cash').map((sale) => sale.refundedAt),
+    ...physicalVoids.filter((sale) => sale.paymentMethod === 'cash').map((sale) => sale.voidedAt),
+    ...physicalSupplies.map((issue) => issue.createdAt), ...cashEvents.map((event) => event.occurredAt),
+  ].filter((time): time is Date => time != null);
+  const drawer = compileDrawer({ range, shifts, sales: physicalSales, refunds: physicalRefunds, voids: physicalVoids, expenses, events: cashEvents, cashTimes,
+    supplyCash: sum(physicalSupplies, (issue) => issue.amountCollected) });
   if ([...sales, ...refunds, ...voids].some((sale) => !recordedInDrawer(sale))) {
     for (const key of ['drawerExpected', 'drawerVariance']) {
       const field = drawer.fields[key];
@@ -306,11 +321,16 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
   for (const row of expenses) record('expenses', row.id, row.expenseTypeName ?? row.category, row.incurredAt, row, { id: row.createdBy, name: nameOf(row.creator) }, {
     typeId: row.expenseTypeId, amount: row.amount.toFixed(2), enteredAt: row.createdAt.toISOString(), funding: row.funding, cashEvent: row.drawerCashEvent?.id ?? null,
   });
-  for (const row of [...anchors, ...movements]) record('inventory_stock_movements', row.id, row.inventoryItem.name, row.createdAt, row, row.performedByUserId ? { id: row.performedByUserId, name: row.performedByName } : undefined, {
-    inventoryItemId: row.inventoryItemId, type: row.movementType, quantity: row.quantityChange.toFixed(3), unitId: row.unitId, unit: row.unit?.code ?? null,
-    reference: row.referenceId, referenceType: row.referenceType, before: row.quantityBefore.toString(), after: row.quantityAfter.toString(),
-    unitCost: row.unitCost?.toString() ?? null, totalCost: row.totalCost?.toString() ?? null,
-  });
+  for (const row of [...anchors, ...movements]) {
+    const linked = row.referenceType === 'transaction' && row.referenceId ? movementSales.get(row.referenceId) : undefined;
+    record('inventory_stock_movements', row.id, row.inventoryItem.name, row.createdAt, row, row.performedByUserId ? { id: row.performedByUserId, name: row.performedByName } : undefined, {
+      inventoryItemId: row.inventoryItemId, type: row.movementType, quantity: row.quantityChange.toFixed(3), unitId: row.unitId, unit: row.unit?.code ?? null,
+      reference: row.referenceId, referenceType: row.referenceType, before: row.quantityBefore.toString(), after: row.quantityAfter.toString(),
+      unitCost: row.unitCost?.toString() ?? null, totalCost: row.totalCost?.toString() ?? null, processedBy: row.processedBy,
+      saleRecordedAt: linked?.createdAt.toISOString() ?? null, saleClientOccurredAt: linked?.clientOccurredAt?.toISOString() ?? null,
+      refundedAt: linked?.refundedAt?.toISOString() ?? null, voidedAt: linked?.voidedAt?.toISOString() ?? null,
+    });
+  }
   for (const row of legacyMovements) record('inventory_movements', row.id, 'Legacy inventory movement', row.createdAt, row, row.recordedBy ? { id: row.recordedBy, name: null } : undefined, { type: row.movementType, quantity: row.quantityChange.toFixed(3) });
   for (const row of attendance) record('attendance_records', row.id, nameOf(row.employee), row.clockInServerTime, row, { id: row.employeeId, name: nameOf(row.employee) }, { clockOut: row.clockOutServerTime?.toISOString() ?? null });
   for (const row of shifts) {

@@ -4,18 +4,23 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
+import { Prisma } from '@prisma/client';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { hash } from 'bcryptjs';
 import type { DsrDate, DsrDetail, DsrForm } from '@potato-corner/shared';
-import { app } from '../../app.js';
-import { config } from '../../config/index.js';
 import { prisma } from '../../lib/prisma.js';
-import { pdfRenderPool } from '../../lib/reports/pdf-render-pool.js';
 import { generateStaffToken, generateSupervisorToken, generateSuperAdminToken } from '../../test-utils/auth-tokens.js';
 
 const url = process.env.DATABASE_URL ?? '';
 const disposable = url === process.env.TEST_DATABASE_URL && /@127\.0\.0\.1:\d+\/pos_test$/.test(url);
+const useBuild = disposable && process.env.DSR_COMPILED_API === '1';
+const built = (file: string) => pathToFileURL(path.resolve('dist', file)).href;
+const { app }: typeof import('../../app.js') = useBuild ? await import(built('app.js')) : await import('../../app.js');
+const { config }: typeof import('../../config/index.js') = useBuild ? await import(built('config/index.js')) : await import('../../config/index.js');
+const { pdfRenderPool }: typeof import('../../lib/reports/pdf-render-pool.js') = useBuild
+  ? await import(built('lib/reports/pdf-render-pool.js')) : await import('../../lib/reports/pdf-render-pool.js');
 const evidenceDir = process.env.DSR_EVIDENCE_DIR;
 const day = '2026-11-24';
 const inventoryDay = '2026-11-22';
@@ -50,6 +55,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
   let staffId: string;
   let supervisorId: string;
   let supervisorToken: string;
+  let secondSupervisorToken: string;
   let staffToken: string;
   let adminToken: string;
   let adminId: string;
@@ -90,11 +96,13 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     } });
     staffId = (await makeUser('staff', 'Casey')).id;
     supervisorId = (await makeUser('supervisor', 'Sam')).id;
+    const secondSupervisorId = (await makeUser('supervisor', 'Morgan')).id;
     adminId = (await makeUser('super_admin', 'Admin')).id;
     adminToken = generateSuperAdminToken({ userId: adminId });
     if (evidenceDir) await prisma.user.updateMany({ where: { id: { in: [supervisorId, adminId] } }, data: { passwordHash: await hash(browserPassword, 12) } });
-    await prisma.userBranchAssignment.createMany({ data: [staffId, supervisorId].map((userId) => ({ userId, branchId })) });
+    await prisma.userBranchAssignment.createMany({ data: [staffId, supervisorId, secondSupervisorId].map((userId) => ({ userId, branchId })) });
     supervisorToken = generateSupervisorToken([branchId, otherBranchId], { userId: supervisorId });
+    secondSupervisorToken = generateSupervisorToken([branchId], { userId: secondSupervisorId });
     staffToken = generateStaffToken(branchId, { userId: staffId });
     const shift = await prisma.shift.create({ data: {
       branchId, cashierId: staffId, openedBy: staffId, closedBy: staffId, status: 'closed', openingCashAmount: 0, closingCashAmount: 1220.25,
@@ -132,19 +140,39 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     await sale('cash', 50, '2026-11-24T03:00:00.000Z', 'refunded');
     await sale('cash', 35, '2026-11-24T03:30:00.000Z', 'voided');
     await sale('cash', 25, '2026-11-23T15:59:59.999Z', 'refunded');
+    const delayed = await sale('gcash', 75, '2026-11-19T11:00:00Z');
     const unit = await prisma.unitOfMeasure.create({ data: { code: `kg-${suffix}`, name: 'Test kilograms', dimension: 'WEIGHT' } });
     const category = await prisma.inventoryCategory.create({ data: { name: 'Test raw materials', code: 'RAW_MATERIAL' } });
     const item = await prisma.inventoryItem.create({ data: { name: 'Fries Base', baseUnitId: unit.id, categoryId: category.id } });
     stockRow = `stock.${item.id}.${unit.id}`;
     await prisma.inventoryStock.create({ data: { branchId, inventoryItemId: item.id, quantityOnHand: 500, createdAt: at('2026-11-01') } });
+    const inventoryKey = { branchId, inventoryItemId: item.id, unitId: unit.id };
+    const transferIn = randomUUID();
+    const transferOut = randomUUID();
     await prisma.inventoryStockMovement.createMany({ data: [
-      { branchId, inventoryItemId: item.id, unitId: unit.id, quantityChange: 5, quantityBefore: 12, quantityAfter: 17, movementType: 'RECEIVING', createdAt: at('2026-11-22T01:00:00.000Z') },
-      { branchId, inventoryItemId: item.id, unitId: unit.id, quantityChange: -2, quantityBefore: 17, quantityAfter: 15, movementType: 'SALE', createdAt: at('2026-11-22T02:00:00.000Z') },
-      { branchId, inventoryItemId: item.id, unitId: unit.id, quantityChange: 1, quantityBefore: 15, quantityAfter: 16, movementType: 'SALE_REVERSAL', createdAt: at('2026-11-22T03:00:00.000Z') },
+      { ...inventoryKey, quantityChange: 12, quantityBefore: 0, quantityAfter: 12, movementType: 'RECEIVING', createdAt: at('2026-11-21T12:00:00Z') },
+      { ...inventoryKey, quantityChange: 5, quantityBefore: 12, quantityAfter: 17, movementType: 'RECEIVING', unitCost: 0, totalCost: 0, createdAt: at(`${inventoryDay}T01:00:00Z`) },
+      { ...inventoryKey, quantityChange: 3, quantityBefore: 17, quantityAfter: 20, movementType: 'TRANSFER_IN', referenceType: 'transfer', referenceId: transferIn, totalCost: 3, createdAt: at(`${inventoryDay}T02:00:00Z`) },
+      { ...inventoryKey, quantityChange: -4, quantityBefore: 20, quantityAfter: 16, movementType: 'TRANSFER_OUT', referenceType: 'transfer', referenceId: transferOut, totalCost: 4, createdAt: at(`${inventoryDay}T03:00:00Z`) },
+      { ...inventoryKey, quantityChange: -1, quantityBefore: 16, quantityAfter: 15, movementType: 'ADJUSTMENT_OUT', referenceType: 'stock_return', referenceId: randomUUID(), totalCost: 1, createdAt: at(`${inventoryDay}T04:00:00Z`) },
+      { ...inventoryKey, quantityChange: -2, quantityBefore: 15, quantityAfter: 13, movementType: 'SALE', totalCost: 2, referenceType: 'transaction',
+        referenceId: delayed.id, processedBy: 'inventory_deduction_worker', createdAt: at(`${inventoryDay}T05:00:00Z`) },
+      { ...inventoryKey, quantityChange: -1, quantityBefore: 13, quantityAfter: 12, movementType: 'ADJUSTMENT_OUT', referenceType: 'extra_supply_issue', referenceId: randomUUID(), totalCost: 1, createdAt: at(`${inventoryDay}T06:00:00Z`) },
+      { ...inventoryKey, quantityChange: -1, quantityBefore: 12, quantityAfter: 11, movementType: 'WASTE', totalCost: 1, createdAt: at(`${inventoryDay}T07:00:00Z`) },
+      { ...inventoryKey, quantityChange: 2, quantityBefore: 11, quantityAfter: 13, movementType: 'ADJUSTMENT_IN', totalCost: 2, createdAt: at(`${inventoryDay}T08:00:00Z`) },
+      { ...inventoryKey, quantityChange: -0.5, quantityBefore: 13, quantityAfter: 12.5, movementType: 'ADJUSTMENT_OUT', totalCost: 0.5, createdAt: at(`${inventoryDay}T09:00:00Z`) },
+      { ...inventoryKey, quantityChange: 1, quantityBefore: 12.5, quantityAfter: 13.5, movementType: 'SALE_REVERSAL', totalCost: 1, createdAt: at(`${inventoryDay}T10:00:00Z`) },
     ] });
     const gram = await prisma.unitOfMeasure.create({ data: { code: `g-${suffix}`, name: 'Fixture grams', dimension: 'WEIGHT' } });
+    await prisma.unitConversion.create({ data: { fromUnitId: gram.id, toUnitId: unit.id, factor: 0.001 } });
     await prisma.inventoryStockMovement.create({ data: { branchId, inventoryItemId: item.id, unitId: gram.id,
-      quantityChange: 500, quantityBefore: 0, quantityAfter: 500, movementType: 'RECEIVING', createdAt: at(`${inventoryDay}T05:00:00Z`) } });
+      quantityChange: 500, quantityBefore: 13500, quantityAfter: 14000, movementType: 'RECEIVING', totalCost: 0.5, createdAt: at(`${inventoryDay}T11:00:00Z`) } });
+    const piece = await prisma.unitOfMeasure.create({ data: { code: `pc-${suffix}`, name: 'Fixture pieces', dimension: 'COUNT' } });
+    const countedItem = await prisma.inventoryItem.create({ data: { name: 'Fixture counted items', baseUnitId: piece.id, categoryId: category.id } });
+    await prisma.inventoryStockMovement.create({ data: { branchId, inventoryItemId: countedItem.id, unitId: piece.id, quantityChange: 2,
+      quantityBefore: 0, quantityAfter: 2, movementType: 'RECEIVING', createdAt: at(`${inventoryDay}T12:00:00Z`) } });
+    await prisma.inventoryStockMovement.create({ data: { ...inventoryKey, quantityChange: 1, quantityBefore: 99, quantityAfter: 100,
+      movementType: 'ADJUSTMENT_IN', createdAt: at('2026-11-23T05:00:00Z') } });
     const expenseType = await prisma.expenseType.create({ data: { name: 'Original supplies type', normalizedName: 'original supplies type', createdById: supervisorId } });
     expenseTypeId = expenseType.id;
     expenseId = (await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'supplies', amount: 20,
@@ -166,7 +194,8 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         paymentMethod: kind === 'paid' ? 'gcash' : null, amountCollected: kind === 'paid' ? 8 : 0, lines: { create: [{
           extraSupplyId: supply.id, supplyName: supply.name, supplyVersion: 1, issueUnitName: 'cup', quantity: 1, inventoryItemId: item.id,
           inventoryItemName: item.name, baseUnitCode: unit.code, baseQuantityEach: 1, baseQuantityTotal: 1,
-          unitPrice: kind === 'paid' ? 8 : null, lineAmount: kind === 'paid' ? 8 : 0, costSource: 'unknown',
+          unitPrice: kind === 'paid' ? 8 : null, lineAmount: kind === 'paid' ? 8 : 0, costSource: kind === 'free' ? 'inventory' : 'unknown',
+          unitCost: kind === 'free' ? 0 : null, lineCost: kind === 'free' ? 0 : null,
           branchId, kind, paymentMethod: kind === 'paid' ? 'gcash' : null, cashierId: staffId, createdAt: at(`${suppliesDay}T02:00:00Z`),
         }] },
       } });
@@ -218,41 +247,67 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
       await writeFile(path.join(evidenceDir, 'continuation-dsr.pdf'), bytes);
     }
     expect([...bytes.toString('latin1').matchAll(/\/Type\s*\/Page\b/g)].length).toBeGreaterThan(1);
-    expect(pdfText(bytes).match(/supplies 1\.00/g)).toHaveLength(125);
+    expect(pdfText(bytes).match(/supplies.*?Funding unknown 1\.00/g)).toHaveLength(125);
     const variant = await prisma.productVariant.findFirstOrThrow({ where: { productId } });
     const offline = await prisma.transaction.create({ data: {
       branchId, cashierId: staffId, cashierNameSnapshot: 'Offline cashier snapshot', transactionNumber: `DSR-LATE-${suffix}`,
       status: 'completed', inventoryDeductionStatus: 'completed', isOfflineTransaction: true,
-      paymentMethod: 'gcash', subtotal: 69, totalAmount: 69, vatAmount: 0, createdAt: at(`${expenseDay}T10:00:00Z`),
+      paymentMethod: 'gcash', subtotal: 69, totalAmount: 69, vatAmount: 0, createdAt: at(`${expenseDay}T18:00:00Z`), clientOccurredAt: at(`${expenseDay}T10:00:00Z`),
       items: { create: [{ productId, productVariantId: variant.id, productNameSnapshot: 'Flavored Fries', variantNameSnapshot: 'Large',
         unitPriceSnapshot: 69, lineTotal: 69, quantity: 1, deductionSnapshot: [] }] },
     } });
     const lateStatus = await call<{ changed: boolean; changes: { added: { id: string; facts?: Record<string, string> }[] } }>(`${branchId}/${expenseDay}/source-status`);
     expect(lateStatus.data.changed).toBe(true);
     expect(lateStatus.data.changes.added.find((entry) => entry.id === offline.id)?.facts?.offline).toBe('true');
+    expect(lateStatus.data.changes.added.find((entry) => entry.id === offline.id)?.facts).toMatchObject({
+      occurredAt: `${expenseDay}T10:00:00.000Z`, enteredAt: `${expenseDay}T18:00:00.000Z`,
+    });
     expect((await call<DsrForm>(`${branchId}/${expenseDay}/versions/1`, undefined, adminToken)).data.values.totalSales).toBe('0.00');
     const supplies = await call<DsrDetail>(`${branchId}/${suppliesDay}`, { action: 'open' });
     expect(supplies.data.form.values).toMatchObject({ totalSales: '0.00', supplyCollections: '8.00', 'supplies.gcash': '8.00', totalCollected: '8.00' });
     expect(supplies.data.form.baseline.rows.filter((row) => row.kind === 'supply')).toHaveLength(2);
+    expect(supplies.data.form.values).toMatchObject({ 'supplyCost.free': '0.0000', 'supplyCost.paid': null });
     const overnight = await call<DsrDetail>(`${branchId}/${overnightDay}`, { action: 'open' });
     const [crew] = overnight.data.form.baseline.crewIds;
     expect(overnight.data.form.values[`crew.${crew}.in`]).toBe('2026-11-17 23:00');
     expect(overnight.data.form.values[`crew.${crew}.out`]).toBe('01:00');
+    expect(overnight.data.form.values[`crew.${crew}.hours`]).toBe('1.000');
   }, 120_000);
 
   it('uses the Manila window and canonical ledger, and blocks unresolved evidence even with zero or excluded rows', async () => {
     const inventoryPath = `${branchId}/${inventoryDay}`;
     const inventory = await call<DsrDetail>(inventoryPath, { action: 'open' });
     expect(inventory.data.form.rows?.filter((row) => row.kind === 'stock')).toHaveLength(2);
-    expect(inventory.data.form.values).toMatchObject({ [`${stockRow}.begin`]: null, [`${stockRow}.delivery`]: '5.000', [`${stockRow}.usage`]: '2.000' });
-    const edited = await call<DsrDetail>(inventoryPath, { action: 'correct', sequence: inventory.data.sequence, fields: {
-      [`${stockRow}.begin`]: '0', [`${stockRow}.pullout`]: '0', [`${stockRow}.total`]: '0', [`${stockRow}.ending`]: '0',
-    }, reason: 'Exercise missing source validation' });
-    const excluded = await call<DsrDetail>(inventoryPath, { action: 'exclude', sequence: edited.data.sequence, rowId: stockRow, reason: 'Exercise exclusion validation' });
+    expect(Object.entries(inventory.data.form.values).filter(([key]) => key.startsWith('stockSubtotal.') && key.endsWith('.ending'))
+      .map(([, value]) => value).sort()).toEqual(['14.000', '2.000']);
+    expect(inventory.data.form.values).toMatchObject(Object.fromEntries(Object.entries({
+      begin: '12.000', delivery: '5.500', transferIn: '3.000', pullout: '5.000', transferOut: '4.000', otherPullouts: '1.000',
+      total: '15.500', salesUsage: '2.000', supplyUsage: '1.000', waste: '1.000', adjustments: '1.500', reversals: '1.000', ending: '14.000', inventoryCost: '-3.0000',
+    }).map(([key, value]) => [`${stockRow}.${key}`, value])));
+    const editedStock = (await call<DsrDetail>(inventoryPath, { action: 'correct', sequence: inventory.data.sequence,
+      fields: { [`${stockRow}.delivery`]: '6.5' }, reason: 'Fixture report-only delivery adjustment' })).data;
+    expect(editedStock.form.values[`${stockRow}.ending`]).toBe('15.000');
+    expect(editedStock.form.baseline.fields[`${stockRow}.ending`]?.value).toBe('14.000');
+    const revertedStock = (await call<DsrDetail>(inventoryPath, { action: 'revert', sequence: editedStock.sequence,
+      field: `${stockRow}.delivery`, reason: 'Restore recorded delivery' })).data;
+    const fixed = await call<DsrDetail>(inventoryPath, { action: 'finalize', sequence: revertedStock.sequence });
+    expect(fixed.data.form.finalizedAt).toBeTruthy();
+    expect(fixed.data.form.baseline.evidence?.find((row) => row.facts?.processedBy === 'inventory_deduction_worker')).toMatchObject({
+      at: `${inventoryDay}T05:00:00.000Z`, facts: { saleRecordedAt: '2026-11-19T11:00:00.000Z' },
+    });
+    expect(fixed.data.form.values.inventoryCost).toBeNull();
+    await prisma.inventoryStock.updateMany({ where: { branchId }, data: { unitCost: 99 } });
+    expect((await call<{ changed: boolean }>(`${inventoryPath}/source-status`)).data.changed).toBe(false);
+    const brokenPath = `${branchId}/2026-11-23`;
+    const broken = await call<DsrDetail>(brokenPath, { action: 'open' });
+    expect(broken.data.form.values[`${stockRow}.begin`]).toBeNull();
+    const edited = await call<DsrDetail>(brokenPath, { action: 'correct', sequence: broken.data.sequence, fields: { [`${stockRow}.begin`]: '0' }, reason: 'Exercise missing source validation' });
+    expect(edited.status).toBe(422);
+    const excluded = await call<DsrDetail>(brokenPath, { action: 'exclude', sequence: broken.data.sequence, rowId: stockRow, reason: 'Exercise exclusion validation' });
     expect(excluded.data.form.excludedRows?.[0]?.id).toBe(stockRow);
-    expect((await call(inventoryPath, { action: 'finalize', sequence: excluded.data.sequence })).error?.code).toBe('DSR_INCOMPLETE');
+    expect((await call(brokenPath, { action: 'finalize', sequence: excluded.data.sequence })).error?.code).toBe('DSR_INCOMPLETE');
     const uncounted = await call<DsrDetail>(`${branchId}/2026-11-25`, { action: 'open' });
-    expect(uncounted.data.blockers.join(' ')).toContain('recorded, reconciled closing drawer count');
+    expect(uncounted.data.blockers.join(' ')).toContain('recorded closing drawer count');
 
     const result = await call<DsrDetail>(`${branchId}/${day}`, { action: 'open' });
     expect(result.status, JSON.stringify(result.error)).toBe(200);
@@ -271,10 +326,66 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(row).toBeDefined();
     const parallel = await Promise.all([
       call(endpoint, { action: 'exclude', sequence: draft.sequence, rowId: row?.id, reason: 'Race exclusion' }),
-      call(endpoint, { action: 'manual', sequence: draft.sequence, section: 'OTHERS SUPPLIES', name: 'Race annotation', unit: 'pc', quantity: '1', reason: 'Race manual row' }),
+      call(endpoint, { action: 'manual', sequence: draft.sequence, section: 'OTHERS SUPPLIES', name: 'Race annotation', unit: 'pc', quantity: '1', reason: 'Race manual row' }, secondSupervisorToken),
     ]);
     expect(parallel.map((result) => result.status).sort()).toEqual([200, 409]);
     expect((await call<DsrDetail>(endpoint, { action: 'open' })).data.rowChanges).toHaveLength(1);
+  });
+
+  it('reconciles the drawer once across shifts and separates channels, payments and expense funding', async () => {
+    const cashDay = '2026-11-15';
+    const moment = (time: string) => at(`${cashDay}T${time}Z`);
+    const shifts = await Promise.all([['01:00', '05:00', 100, 150], ['06:00', '10:00', 150, 145]].map(([startedAt, closedAt, opening, closing]) =>
+      prisma.shift.create({ data: { branchId, cashierId: staffId, openedBy: staffId, closedBy: staffId, status: 'closed',
+        startedAt: moment(String(startedAt)), closedAt: moment(String(closedAt)), openingCashAmount: Number(opening), closingCashAmount: Number(closing) } })));
+    const [first, next] = shifts;
+    if (!first || !next) throw new Error('Missing drawer fixture shifts');
+    const counts = (id: string, countType: 'opening' | 'closing', denominations: [number, number][]) =>
+      denominations.map(([denomination, count]) => ({ shiftId: id, countType, denomination, count, totalValue: denomination * count }));
+    await prisma.shiftCashDenomination.createMany({ data: [
+      ...counts(first.id, 'opening', [[100, 1]]), ...counts(first.id, 'closing', [[100, 1], [50, 1]]),
+      ...counts(next.id, 'opening', [[100, 1], [50, 1]]), ...counts(next.id, 'closing', [[100, 1], [20, 2], [5, 1]]),
+    ] });
+    for (const [paymentMethod, salesChannel, amount] of [['cash', 'pos', 60], ['gcash', 'foodpanda', 30], ['other', 'grab', 20]] as const) {
+      await prisma.transaction.create({ data: { branchId, cashierId: staffId, shiftId: first.id, status: 'completed', inventoryDeductionStatus: 'completed',
+        transactionNumber: `DSR-DRAWER-${randomUUID()}`, paymentMethod, salesChannel, totalAmount: amount, subtotal: amount, vatAmount: 0, createdAt: moment('01:30') } });
+    }
+    const expenseBase = { branchId, createdBy: supervisorId, category: 'miscellaneous' as const, incurredAt: moment('04:00') };
+    const linked = await prisma.expense.create({ data: { ...expenseBase, amount: 15, funding: 'drawer' } });
+    const historical = await prisma.expenseType.create({ data: { name: 'Renamed fixture category', normalizedName: `renamed-fixture-${suffix}`, createdById: supervisorId } });
+    const newer = await prisma.expenseType.create({ data: { name: 'Shared fixture category', normalizedName: `shared-fixture-${suffix}`, createdById: supervisorId } });
+    await prisma.expense.createMany({ data: [
+      { ...expenseBase, amount: 5, funding: 'drawer', expenseTypeId: historical.id, expenseTypeName: 'Shared fixture category' },
+      { ...expenseBase, createdBy: staffId, amount: 12, funding: 'digital', expenseTypeId: newer.id, expenseTypeName: 'Shared fixture category' },
+    ] });
+    const drawerEvent = (data: object, token = supervisorToken) => fetch(`${base}/api/cash/drawer-events`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    const cashIn = { id: randomUUID(), branch_id: branchId, direction: 'cash_in', amount: 20, occurred_at: moment('02:00').toISOString(), reason: 'Fixture deposit' };
+    const cashOut = { id: randomUUID(), branch_id: branchId, direction: 'cash_out', amount: 15, occurred_at: moment('04:00').toISOString(),
+      expense_id: linked.id, reason: 'Fixture expense cash out' };
+    expect((await drawerEvent(cashIn, staffToken)).status).toBe(403);
+    expect((await drawerEvent({ ...cashIn, branch_id: otherBranchId })).status).toBe(403);
+    expect((await drawerEvent(cashIn)).status).toBe(200);
+    expect((await drawerEvent(cashIn)).status).toBe(200);
+    expect((await drawerEvent({ ...cashIn, amount: 21 })).status).toBe(409);
+    expect((await drawerEvent(cashOut)).status).toBe(200);
+    expect((await drawerEvent({ ...cashOut, id: randomUUID() })).status).toBe(409);
+    expect((await drawerEvent({ ...cashOut, id: randomUUID(), expense_id: undefined, amount: 10, occurred_at: moment('07:00').toISOString() })).status).toBe(200);
+    await expect(prisma.drawerCashEvent.update({ where: { id: cashIn.id }, data: { amount: 21 } })).rejects.toThrow('Drawer cash events are immutable');
+    const endpoint = `${branchId}/${cashDay}`;
+    const draft = (await call<DsrDetail>(endpoint, { action: 'open' })).data;
+    expect(draft.form.values).toMatchObject({ totalSales: '110.00', 'channel.pos': '60.00', 'channel.foodpanda': '30.00', 'channel.grab': '20.00',
+      cash: '60.00', gcash: '30.00', other: '20.00', drawerOpening: '100.00', drawerCollections: '60.00', drawerCashIn: '20.00',
+      drawerExpenses: '20.00', drawerCashOut: '10.00', drawerExpected: '150.00', drawerCounted: '145.00', drawerVariance: '-5.00', storeExpenses: '32.00',
+      [`expenseSubtotal.${historical.id}`]: '5.00', [`expenseSubtotal.${newer.id}`]: '12.00' });
+    const cashEdit = (await call<DsrDetail>(endpoint, { action: 'correct', sequence: draft.sequence, fields: { 'cash.100': '2' }, reason: 'Report-only count assertion' })).data;
+    expect(cashEdit.form.values).toMatchObject({ drawerCounted: '145.00', drawerVariance: '-5.00', cashOnHand: '245.00' });
+    await prisma.expense.create({ data: { ...expenseBase, amount: 7 } });
+    const review = (await call<DsrDetail>(endpoint, { action: 'check', sequence: cashEdit.sequence })).data;
+    expect(review.sourceReview?.fields.drawerExpected?.value).toBeNull();
+    expect(review.sourceReview?.fields.drawerCounted?.value).toBe('145.00');
+    expect(review.sourceReview?.notes).toContain('Cash reconciliation incomplete. At least one expense has unknown funding.');
   });
 
   it('requires reasons, preserves reversals and keeps operational rows intact', async () => {
@@ -330,6 +441,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
 
   it('exports selected saved values and preserves the old version after revision', async () => {
     await prisma.product.update({ where: { id: productId }, data: { name: 'Renamed product' } });
+    await prisma.productVariant.updateMany({ where: { productId }, data: { basePrice: 999 } });
     const fixtureConfig = config as { productPermanentDeleteEnabled: boolean };
     const deletionEnabled = fixtureConfig.productPermanentDeleteEnabled;
     fixtureConfig.productPermanentDeleteEnabled = true;
@@ -365,6 +477,10 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(report.form.version).toBe(2);
     expect(report.form.values.totalSales).toBe('841.11');
     expect((await call<DsrForm>(`${branchId}/${day}/versions/1`, undefined, adminToken)).data).toEqual(firstFinal);
+    const csv = await fetch(`${base}/api/dsr/${branchId}/${day}/versions/2/csv`, { headers: { Authorization: `Bearer ${adminToken}` } });
+    expect(csv.status).toBe(200);
+    expect(csv.headers.get('content-type')).toContain('text/csv');
+    expect(await csv.text()).toContain('841.11');
     const published = await call<{ dates: { businessDate: string; versions: { version: number }[] }[] }>(`${branchId}/published?on=${day}&version=1`, undefined, adminToken);
     expect(published.data.dates[0]?.versions.map((entry) => entry.version)).toEqual([2, 1]);
     expect((await call(`${branchId}/published`, undefined, staffToken)).status).toBe(403);
@@ -383,6 +499,24 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     }
   }, 120_000);
 
+  it('serves an older finalized version with its original calculation policy', async () => {
+    const businessDate = '2026-10-03';
+    const original: DsrForm = { ...firstFinal, baseline: { ...firstFinal.baseline, businessDate } };
+    delete original.baseline.calculationPolicyVersion;
+    const stored = await prisma.dsrReport.create({ data: { branchId, businessDate: at(businessDate), events: { create: [
+      { sequence: 1, version: 1, kind: 'baseline', actorId: supervisorId, actorName: 'Sam Fixture', payload: original.baseline as unknown as Prisma.InputJsonValue },
+      { sequence: 2, version: 1, kind: 'finalized', actorId: supervisorId, actorName: 'Sam Fixture',
+        payload: { form: original, corrections: [], baselineSequence: 1 } as unknown as Prisma.InputJsonValue },
+    ] } } });
+    expect(stored.id).toBeTruthy();
+    expect((await call<DsrForm>(`${branchId}/${businessDate}/versions/1`, undefined, adminToken)).data).toEqual(original);
+    const pdf = await fetch(`${base}/api/dsr/${branchId}/${businessDate}/versions/1/pdf`, { headers: { Authorization: `Bearer ${adminToken}` } });
+    expect(pdf.status).toBe(200);
+    const content = pdfText(Buffer.from(await pdf.arrayBuffer()));
+    expect(content).toContain('Cash On Hand');
+    expect(content).not.toContain('Expected Cash on Hand');
+  });
+
   it('rehearses the row-event migration on a populated disposable copy', async () => {
     const migration = await readFile('prisma/migrations/20261203140000_dsr_report_row_changes/migration.sql', 'utf8');
     await prisma.$transaction(async (tx) => {
@@ -400,6 +534,35 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
       expect(after).toEqual(before);
       await tx.$executeRaw`INSERT INTO pg_temp.dsr_report_events (report_id, sequence, version, kind, actor_id, actor_name, payload)
         VALUES ('migration-fixture', 1, 1, 'row-change', 'test', 'Test', '{}')`;
+    });
+  });
+
+  it('applies the actual calculation-evidence migration to populated pre-policy tables', async () => {
+    const migration = await readFile('prisma/migrations/20261203150000_dsr_calculation_evidence/migration.sql', 'utf8');
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`CREATE SCHEMA dsr_policy_rehearsal`;
+      await tx.$executeRaw`SET LOCAL search_path TO dsr_policy_rehearsal, public`;
+      await tx.$executeRaw`CREATE TABLE people (id TEXT PRIMARY KEY)`;
+      await tx.$executeRaw`CREATE TABLE branch_records (id TEXT PRIMARY KEY)`;
+      await tx.$executeRaw`CREATE TABLE expenses (id TEXT PRIMARY KEY, amount DECIMAL(12,2) NOT NULL)`;
+      await tx.$executeRaw`CREATE TABLE transactions (id TEXT PRIMARY KEY, branch_id TEXT, created_at TIMESTAMP(3), total_amount DECIMAL(10,2))`;
+      await tx.$executeRaw`INSERT INTO people SELECT id FROM public.people WHERE id = ${supervisorId}`;
+      await tx.$executeRaw`INSERT INTO branch_records SELECT id FROM public.branch_records WHERE id = ${branchId}`;
+      await tx.$executeRaw`INSERT INTO expenses SELECT id, amount FROM public.expenses WHERE branch_id = ${branchId}`;
+      await tx.$executeRaw`INSERT INTO transactions SELECT id, branch_id, created_at, total_amount FROM public.transactions WHERE branch_id = ${branchId}`;
+      const before = await tx.$queryRaw<{ count: bigint; total: Prisma.Decimal }[]>`SELECT COUNT(*) AS count, SUM(total_amount) AS total FROM transactions`;
+      for (const segment of migration.split(/;(?=(?:[^$]*\$\$[^$]*\$\$)*[^$]*$)/)) {
+        const command = segment.trim();
+        if (command && !['BEGIN', 'COMMIT'].includes(command)) await tx.$executeRawUnsafe(command);
+      }
+      const after = await tx.$queryRaw<{ count: bigint; total: Prisma.Decimal }[]>`SELECT COUNT(*) AS count, SUM(total_amount) AS total FROM transactions`;
+      expect(after).toEqual(before);
+      expect(after[0]?.count).toBeGreaterThan(0n);
+      expect(await tx.$queryRaw`SELECT COUNT(*) AS count FROM transactions WHERE client_occurred_at IS NOT NULL OR sales_channel IS NOT NULL`).toEqual([{ count: 0n }]);
+      expect(await tx.$queryRaw`SELECT COUNT(*) AS count FROM expenses WHERE funding IS NOT NULL`).toEqual([{ count: 0n }]);
+      await tx.$executeRaw`INSERT INTO drawer_cash_events (id, branch_id, actor_id, direction, reason, amount, occurred_at)
+        VALUES ('legacy-cash-fixture', ${branchId}, ${supervisorId}, 'cash_in', 'Synthetic evidence', 1.00, '2026-11-15')`;
+      await tx.$executeRaw`DROP SCHEMA dsr_policy_rehearsal CASCADE`;
     });
   });
 
@@ -450,7 +613,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dialog.getByRole('button', { name: 'Check for source changes' }).click();
         await dialog.getByText('Source changes require review').waitFor();
         await dialog.getByText('Applied correction 22.00', { exact: false }).waitFor();
-        await dialog.screenshot({ path: path.join(evidenceDir, 'source-conflict.png') });
+        await dialog.locator('details').filter({ hasText: 'Source changes require review' }).screenshot({ path: path.join(evidenceDir, 'source-conflict.png') });
         await dialog.getByRole('button', { name: 'Accept reviewed sources' }).click();
         await dialog.getByLabel('Report row').selectOption(`expense.${browserExpense.id}`);
         await dialog.getByLabel('Row change reason').fill('Synthetic exclusion example');
@@ -479,6 +642,14 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         const content = pdfText(await readFile(pdfPath));
         expect(content).toContain('279.50');
         expect(content).toContain('1220.25');
+        expect(content).toContain('Calculation policy 2');
+        const csvDownload = page.waitForEvent('download');
+        await dialog.getByRole('button', { name: 'Download CSV' }).click();
+        const csvPath = path.join(evidenceDir, 'sample-finalized-dsr.csv');
+        await (await csvDownload).saveAs(csvPath);
+        const csvText = await readFile(csvPath, 'utf8');
+        expect(csvText).toContain('279.50');
+        expect(csvText).toContain('1220.25');
         await dialog.getByLabel('Report version').selectOption('1');
         await summary.getByText('139.00', { exact: true }).waitFor();
         const region = dialog.getByRole('region', { name: 'Scrollable DSR paper form' });
@@ -495,6 +666,17 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
           await dialog.screenshot({ path: path.join(evidenceDir, capture) });
         }
         expect(await region.evaluate((element) => Reflect.get(element, 'scrollWidth') > Reflect.get(element, 'clientWidth'))).toBe(true);
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await page.setViewportSize({ width: 1440, height: 1550 });
+        await page.getByRole('button', { name: new RegExp(inventoryDay) }).click();
+        const reconciliation = dialog.getByRole('table', { name: /^Fries Base \(/ });
+        await reconciliation.getByRole('row', { name: 'Ending 14.000' }).waitFor();
+        await reconciliation.screenshot({ path: path.join(evidenceDir, 'stock-reconciliation.png') });
+        const stockPdf = page.waitForEvent('download');
+        await dialog.getByRole('button', { name: 'Download PDF' }).click();
+        const stockPdfPath = path.join(evidenceDir, 'stock-reconciliation.pdf');
+        await (await stockPdf).saveAs(stockPdfPath);
+        expect(pdfText(await readFile(stockPdfPath))).toContain('14.000');
 
         const admin = await browser.newPage({ viewport: { width: 1440, height: 1250 } });
         const adminDevice = randomUUID();

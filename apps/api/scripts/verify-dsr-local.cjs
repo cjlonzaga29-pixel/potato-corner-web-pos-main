@@ -10,7 +10,7 @@ const api = path.join(root, 'apps', 'api');
 const web = path.join(root, 'apps', 'web');
 const build = process.argv.includes('--build-web');
 const browser = process.argv.includes('--browser');
-const artifacts = path.join(root, 'docs', 'runbooks', 'supervisor-dsr-followup-evidence');
+const artifacts = path.join(root, 'docs', 'runbooks', 'supervisor-dsr-policy-evidence');
 const logs = path.join(root, '.turbo');
 mkdirSync(logs, { recursive: true });
 
@@ -56,17 +56,21 @@ if (build) {
   });
   secrets.push(...Object.values(fixtureSecrets).flatMap((value) => value.split('\n')).filter((line) => line.length > 24));
   if (browser || process.argv.includes('--capture')) env.DSR_EVIDENCE_DIR = artifacts;
+  if (browser) env.DSR_COMPILED_API = '1';
   if (!browser) env.DSR_SKIP_BROWSER = '1';
 }
 
 const suite = process.argv.includes('--regression')
-  ? 'src/modules/dsr/dsr.integration.test.ts src/modules/extra-supplies/p61-extra-supplies.integration.test.ts src/modules/expenses/expenses.service.test.ts'
+  ? [
+    'src/modules/dsr/dsr.integration.test.ts', 'src/modules/extra-supplies/p61-extra-supplies.integration.test.ts',
+    'src/modules/expenses/expenses.service.test.ts', 'src/modules/cash/cash.service.test.ts', 'src/modules/product-components/unit-conversion.util.test.ts',
+  ].join(' ')
   : 'src/modules/dsr/dsr.integration.test.ts';
 const args = build ? ['node_modules/next/dist/bin/next', 'build'] : [
   'node_modules/tsx/dist/cli.mjs', 'scripts/with-test-postgres.ts',
   `node node_modules/vitest/vitest.mjs run --no-file-parallelism ${suite}`,
 ];
-const log = createWriteStream(path.join(logs, build ? 'dsr-followup-webpack.log' : 'dsr-followup-api.log'), { flags: 'a' });
+const log = createWriteStream(path.join(logs, build ? 'dsr-policy-webpack.log' : 'dsr-policy-api.log'), { flags: 'a' });
 log.write(`\n${new Date().toISOString()} ${build ? 'Production Webpack build' : browser ? 'API and production browser checks' : 'API checks'}\n`);
 const child = spawn(process.execPath, args, { cwd: build ? web : api, env, windowsHide: true });
 for (const stream of [child.stdout, child.stderr]) {

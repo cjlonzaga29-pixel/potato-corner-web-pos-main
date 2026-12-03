@@ -158,7 +158,7 @@ function draftForm(state: ReturnType<typeof reduceReport>, preparedBy: string): 
     correctedFields: [...state.active.keys()].filter((field) => Object.hasOwn(values, field)), preparedBy, version: state.last.version, finalizedAt: null };
 }
 
-function blockersFor(state: ReturnType<typeof reduceReport>) {
+function blockersFor(state: ReturnType<typeof reduceReport>, form: DsrForm) {
   const blockers = [...state.baseline.blockers];
   if (state.sourceReview) blockers.push('Review and accept the detected source changes before finalizing.');
   const missing = Object.entries(state.baseline.fields).filter(([, entry]) => entry.required && entry.value == null);
@@ -167,6 +167,12 @@ function blockersFor(state: ReturnType<typeof reduceReport>) {
   for (const [, entry] of nonCash) blockers.push(`Source evidence is required for ${entry.label}.`);
   for (const [field, correction] of state.active) {
     if (!state.baseline.fields[field]?.edit) blockers.push(`Revert the correction for ${correction.label}, which is absent or now calculated from the accepted source.`);
+  }
+  if (state.baseline.calculationPolicyVersion) {
+    for (const row of form.rows ?? []) {
+      const ending = form.values[`${row.id}.ending`];
+      if (row.kind === 'stock' && ending != null && new Prisma.Decimal(ending).lt(0)) blockers.push(`The reported ending balance for ${row.name} cannot be negative.`);
+    }
   }
   return blockers;
 }
@@ -177,7 +183,7 @@ function detail(events: DsrReportEvent[]): DsrDetail {
   const starter = [...events].reverse().find((event) => event.kind === 'revision') ?? events[0];
   const form = finalized?.form ?? draftForm(state, starter?.actorName ?? state.last.actorName);
   return {
-    form, sequence: state.last.sequence, blockers: finalized ? [] : blockersFor(state), corrections: state.corrections,
+    form, sequence: state.last.sequence, blockers: finalized ? [] : blockersFor(state, form), corrections: state.corrections,
     sourceReview: state.sourceReview, rowChanges: state.rowChanges,
     versions: [...state.finals.values()].reverse().flatMap(({ form }) => form.finalizedAt ? [{ version: form.version, finalizedAt: form.finalizedAt }] : []),
   };
@@ -208,8 +214,12 @@ function getChanges(action: Extract<Action, { action: 'correct' | 'revert' }>, s
   return Object.entries(action.fields).map(([field, input]) => {
     const metadata = Object.hasOwn(state.baseline.fields, field) ? state.baseline.fields[field] : undefined;
     if (!metadata?.edit) throw new ReportError('DSR_FIELD_READ_ONLY', 'Only report input fields can be corrected.', 422);
+    const value = normalizeCorrection(field, metadata, input);
+    if (state.baseline.calculationPolicyVersion && field.startsWith('stock.') && !/\.(adjustments|other)$/.test(field) && new Prisma.Decimal(value).lt(0)) {
+      throw new ReportError('INVALID_DSR_VALUE', `${metadata.label} cannot be negative.`, 422);
+    }
     return { field, label: metadata.label, original: metadata.value, previous: state.active.get(field)?.value ?? metadata.value,
-      value: normalizeCorrection(field, metadata, input), reason: action.reason, reverted: false };
+      value, reason: action.reason, reverted: false };
   }).filter((change) => change.value !== change.previous);
 }
 
@@ -332,7 +342,7 @@ export const dsrService = {
       if (current.fingerprint !== (state.sourceReview ?? state.baseline).fingerprint) return append('source-change', current);
       if (action.action !== 'finalize' || state.sourceReview) return detail(report.events);
       const form = draftForm(state, actorName);
-      const blockers = blockersFor(state);
+      const blockers = blockersFor(state, form);
       if (!current.hasActivity) blockers.unshift('This Manila date has no supported source activity.');
       if (blockers[0]) throw new ReportError('DSR_INCOMPLETE', blockers[0], 409);
       const finalizedAt = new Date();

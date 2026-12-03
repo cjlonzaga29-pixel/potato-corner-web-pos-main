@@ -10,6 +10,7 @@ import { renderInventorySummaryPdf } from './inventory-summary-export.js';
 import { renderReportPdf } from './pdf.js';
 import { renderTransactionsPdf } from './transactions-export.js';
 import { renderPayrollPdf } from '../../modules/payroll/payroll-export.js';
+import { renderDsrPdf } from '../../modules/dsr/dsr-pdf.js';
 import type { PdfRenderKind } from './pdf-render-pool.js';
 
 const RENDERERS: Record<PdfRenderKind, (...args: never[]) => Promise<Buffer>> = {
@@ -18,6 +19,7 @@ const RENDERERS: Record<PdfRenderKind, (...args: never[]) => Promise<Buffer>> = 
   expenses: renderExpensesPdf,
   inventorySummary: renderInventorySummaryPdf,
   payroll: renderPayrollPdf,
+  dsr: renderDsrPdf,
 };
 
 if (!parentPort) throw new Error('pdf-render.worker must run as a worker thread');

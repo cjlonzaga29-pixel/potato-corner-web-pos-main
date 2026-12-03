@@ -17,7 +17,7 @@ import { serialize } from 'node:v8';
 import { Worker } from 'node:worker_threads';
 import type { NextFunction, Request, Response } from 'express';
 
-export type PdfRenderKind = 'report' | 'transactions' | 'expenses' | 'inventorySummary' | 'payroll';
+export type PdfRenderKind = 'report' | 'transactions' | 'expenses' | 'inventorySummary' | 'payroll' | 'dsr';
 
 export type PdfRenderErrorCode = 'PDF_BUSY' | 'PDF_TOO_LARGE' | 'PDF_TIMEOUT' | 'PDF_FAILED' | 'PDF_CANCELLED';
 

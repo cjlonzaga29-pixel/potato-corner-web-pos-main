@@ -29,22 +29,23 @@ export async function convertQuantity(
   fromUnitId: string,
   toUnitId: string,
   inventoryItemId?: string,
+  client?: Prisma.TransactionClient,
 ): Promise<Prisma.Decimal> {
   const amount = new Prisma.Decimal(quantity);
   if (fromUnitId === toUnitId) return amount;
 
   if (inventoryItemId) {
-    const itemDirect = await universalInventoryRepository.findItemConversion(inventoryItemId, fromUnitId, toUnitId);
+    const itemDirect = await universalInventoryRepository.findItemConversion(inventoryItemId, fromUnitId, toUnitId, client);
     if (itemDirect) return amount.mul(itemDirect.factor);
 
-    const itemInverse = await universalInventoryRepository.findItemConversion(inventoryItemId, toUnitId, fromUnitId);
+    const itemInverse = await universalInventoryRepository.findItemConversion(inventoryItemId, toUnitId, fromUnitId, client);
     if (itemInverse) return amount.div(itemInverse.factor);
   }
 
-  const direct = await universalInventoryRepository.findConversion(fromUnitId, toUnitId);
+  const direct = await universalInventoryRepository.findConversion(fromUnitId, toUnitId, client);
   if (direct) return amount.mul(direct.factor);
 
-  const inverse = await universalInventoryRepository.findConversion(toUnitId, fromUnitId);
+  const inverse = await universalInventoryRepository.findConversion(toUnitId, fromUnitId, client);
   if (inverse) return amount.div(inverse.factor);
 
   throw new UnitConversionError(

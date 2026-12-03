@@ -16,6 +16,7 @@ export interface CreateExpenseData {
   branchId: string;
   category: string;
   amount: number;
+  funding?: 'drawer' | 'digital' | 'outside_drawer' | null;
   vendorName?: string;
   description?: string;
   incurredAt: Date;

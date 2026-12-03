@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, dsrComparison, dsrDisplay, dsrRowDetail, type DsrForm, type DsrRow } from '@potato-corner/shared';
+import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, dsrComparison, dsrDisplay, dsrPolicyRows, dsrRowDetail, type DsrForm, type DsrRow } from '@potato-corner/shared';
 
 const cell = 'border border-[#a1aca2] px-1.5 py-1 align-middle';
 const band = `${cell} bg-[#e7eee7] text-center font-semibold tracking-wide`;
@@ -69,18 +69,20 @@ export function DsrPaperForm({ form }: { form: DsrForm }) {
             <div className="flex gap-2"><dt className="font-semibold">Branch</dt><dd>{baseline.branch.name} ({baseline.branch.code})</dd></div>
             <div className="flex gap-2"><dt className="font-semibold">Date</dt><dd>{baseline.businessDate} · Asia/Manila</dd></div>
             <div className="font-semibold">{form.finalizedAt ? 'Finalized' : 'Draft'} · Version {form.version}</div>
+            {baseline.calculationPolicyVersion && <div>Calculation policy {baseline.calculationPolicyVersion}</div>}
           </dl>
           <table className={table} aria-label="Crew on duty">
-            <thead><tr><th scope="col" className={`${band} w-[42%]`}>Crew on Duty</th><th scope="col" className={band}>Time In</th><th scope="col" className={band}>Time Out</th></tr></thead>
+            <thead><tr><th scope="col" className={`${band} w-[42%]`}>Crew on Duty</th><th scope="col" className={band}>Time In</th><th scope="col" className={band}>Time Out</th>{baseline.calculationPolicyVersion && <th scope="col" className={band}>Day Hours</th>}</tr></thead>
             <tbody>
               {baseline.crewIds.map((id) => (
                 <tr key={id}>
                   <td className={cell}>{value(`crew.${id}.name`)}</td>
                   <td className={`${cell} text-center`}>{value(`crew.${id}.in`)}</td>
                   <td className={`${cell} text-center`}>{value(`crew.${id}.out`)}</td>
+                  {baseline.calculationPolicyVersion && <td className={`${cell} text-center`}>{value(`crew.${id}.hours`)}</td>}
                 </tr>
               ))}
-              {!baseline.crewIds.length && <tr><td className={cell} colSpan={3}>Unavailable · no effective attendance records</td></tr>}
+              {!baseline.crewIds.length && <tr><td className={cell} colSpan={baseline.calculationPolicyVersion ? 4 : 3}>Unavailable · no effective attendance records</td></tr>}
             </tbody>
           </table>
         </div>
@@ -102,7 +104,11 @@ export function DsrPaperForm({ form }: { form: DsrForm }) {
               {summaryRow('Total Sales', value('totalSales'), true)}
               <tr><th className={band} colSpan={2}>Less Expenses</th></tr>
               {DSR_SUMMARY.map(([key, label]) => summaryRow(label, value(key)))}
-              {summaryRow('Cash On Hand', value('cashOnHand'), true)}
+              {baseline.calculationPolicyVersion ? <>
+                {summaryRow('Expected Cash on Hand', value('drawerExpected'), true)}
+                {summaryRow('Counted Cash', value('drawerCounted'), true)}
+                {summaryRow('Drawer Variance', value('drawerVariance'))}
+              </> : summaryRow('Cash On Hand', value('cashOnHand'), true)}
             </tbody>
           </table>
         </div>
@@ -120,17 +126,26 @@ export function DsrPaperForm({ form }: { form: DsrForm }) {
                 </tr>
               ))}
               {values['cash.coins'] !== '0.00' && <tr><th scope="row" className={`${cell} text-left font-medium`} colSpan={2}>Centavos</th><td className={`${cell} text-right`}>{value('cash.coins')}</td></tr>}
-              <tr className="bg-[#f3f6f2] font-bold"><th scope="row" className={`${cell} text-left`} colSpan={2}>TOTAL</th><td className={`${cell} text-right`}>{value('cashOnHand')}</td></tr>
+              <tr className="bg-[#f3f6f2] font-bold"><th scope="row" className={`${cell} text-left`} colSpan={2}>{baseline.calculationPolicyVersion ? 'DENOMINATION TOTAL' : 'TOTAL'}</th><td className={`${cell} text-right`}>{value('cashOnHand')}</td></tr>
             </tbody>
           </table>
         </div>
         {publishedRows.some((row) => row.section === 'EXPENSES') && (
           <table className={`${table} mt-3`} aria-label="Expense detail">
             <thead><tr><th className={band} colSpan={2}>EXPENSE DETAIL</th></tr></thead>
-            <tbody>{publishedRows.filter((row) => row.section === 'EXPENSES').map((row) => summaryRow(row.name, value(`${row.id}.amount`), false, row.id))}</tbody>
+            <tbody>{publishedRows.filter((row) => row.section === 'EXPENSES').map((row) => summaryRow(row.detail ? `${row.name} · ${row.detail}` : row.name, value(`${row.id}.amount`), false, row.id))}</tbody>
           </table>
         )}
         {publishedRows.some((row) => row.section === 'UNMAPPED') && <div className="mt-3">{stockTable(['UNMAPPED'])}</div>}
+        {dsrPolicyRows(form).filter(({ lines }) => lines.length).map(({ name, lines }, index) => (
+          <table className={`${table} mt-3`} key={`${name}.${index}`} aria-label={name}>
+            <thead><tr><th className={band} colSpan={2}>{name}</th></tr></thead>
+            <tbody>{lines.map(({ key, label }) => {
+              const recorded = form.recordedTotals?.[key] ?? baseline.fields[key]?.value;
+              return summaryRow(label, <>{value(key)}{recorded !== undefined && recorded !== values[key] && <span className="ml-2 text-[#526359]">Recorded {dsrDisplay(recorded)}</span>}</>, false, key);
+            })}</tbody>
+          </table>
+        ))}
         <div className="mt-4 flex justify-between gap-4 text-xs">
           <p><span className="font-semibold">Prepared by</span> <span className="ml-1 border-b border-[#a1aca2] px-2">{form.preparedBy}</span></p>
           {corrected.size > 0 && <p className="text-[#526359]">* Corrected in this report</p>}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-pdf/renderer';
-import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, dsrComparison, dsrDisplay, dsrRowDetail, type DsrForm, type DsrRow } from '@potato-corner/shared';
+import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, dsrComparison, dsrDisplay, dsrPolicyRows, dsrRowDetail, type DsrForm, type DsrRow } from '@potato-corner/shared';
 import { estimateTextWidthPt } from '../../lib/reports/pdf.js';
 
 const e = React.createElement;
@@ -108,11 +108,13 @@ function stockBlocks(form: DsrForm, sections: readonly DsrRow['section'][], limi
 export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
   if (!form.finalizedAt || form.baseline.templateVersion !== 1) throw new Error('Unsupported finalized DSR snapshot');
   const { baseline, values } = form;
+  const policy = baseline.calculationPolicyVersion;
   const v = (key: string) => `${dsrDisplay(values[key])}${baseline.evidence && form.correctedFields.includes(key) ? '*' : ''}`;
   const crew = baseline.crewIds.map((id) => e(React.Fragment, { key: id }, line([
     { text: v(`crew.${id}.name`), width: 42, align: 'left' },
-    { text: v(`crew.${id}.in`), width: 29, align: 'center' },
-    { text: v(`crew.${id}.out`), width: 29, align: 'center' },
+    { text: v(`crew.${id}.in`), width: policy ? 21 : 29, align: 'center' },
+    { text: v(`crew.${id}.out`), width: policy ? 21 : 29, align: 'center' },
+    ...(policy ? [{ text: v(`crew.${id}.hours`), width: 16, align: 'center' as const }] : []),
   ])));
   const denoms = e(View, { style: [styles.table, { width: DRAWER_WIDTH }], wrap: false },
     band('SALES BREAKDOWN'),
@@ -120,7 +122,7 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
       { text: `${amount} ×`, width: 34, align: 'left' }, { text: v(`cash.${amount}`), width: 23 }, { text: v(`cash.amount.${amount}`), width: 43 },
     ])),
     ...(values['cash.coins'] !== '0.00' ? [summaryLine('Centavos', v('cash.coins'))] : []),
-    summaryLine('TOTAL', v('cashOnHand'), true));
+    summaryLine(policy ? 'DENOMINATION TOTAL' : 'TOTAL', v('cashOnHand'), true));
   const [lowerFirst, ...lowerRest] = stockBlocks(form, DSR_SECTIONS.slice(6), 12, true);
   const shownRows = form.rows ?? baseline.rows;
   const expenses = shownRows.filter((row) => row.section === 'EXPENSES');
@@ -128,7 +130,7 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
   for (let index = 0; index < expenses.length; index += 18) {
     expenseBlocks.push(e(View, { key: `expenses.${index}`, style: [styles.table, styles.space], wrap: false },
       band('EXPENSE DETAIL'), ...expenses.slice(index, index + 18).map((row) => e(React.Fragment, { key: row.id },
-        line([{ ...fitStockText(row.name, PAGE_WIDTH * 0.6), width: 60, align: 'left' }, { text: v(`${row.id}.amount`), width: 40 }])))));
+        line([{ ...fitStockText(row.detail ? `${row.name} · ${row.detail}` : row.name, PAGE_WIDTH * 0.6), width: 60, align: 'left' }, { text: v(`${row.id}.amount`), width: 40 }])))));
   }
 
   const signature = e(View, { key: 'signature', style: styles.space, wrap: false }, e(Text, null, `Prepared by  ${form.preparedBy}`),
@@ -140,6 +142,24 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
       ...body);
   const unmapped = shownRows.some((row) => row.section === 'UNMAPPED') ? stockBlocks(form, ['UNMAPPED'], 12) : [];
   const separateExpenses = expenseBlocks.length > 1;
+  const appendix: React.ReactNode[][] = [];
+  let remaining = 33;
+  for (const { name, lines } of dsrPolicyRows(form)) {
+    for (let offset = 0; offset < lines.length; offset += 20) {
+      const segment = lines.slice(offset, offset + 20);
+      if (!appendix.length || segment.length + 3 > remaining) {
+        appendix.push([]);
+        remaining = 33;
+      }
+      remaining -= segment.length + 3;
+      appendix.at(-1)?.push(e(View, { key: `${name}.${segment[0]?.key}`, style: [styles.table, styles.space], wrap: false }, band(name),
+        ...segment.map(({ key, label }) => {
+          const recorded = form.recordedTotals && Object.hasOwn(form.recordedTotals, key) ? form.recordedTotals[key] : baseline.fields[key]?.value;
+          const shown = recorded !== undefined && recorded !== values[key] ? `${v(key)} · Recorded ${dsrDisplay(recorded)}` : v(key);
+          return summaryLine(label, shown);
+        })));
+    }
+  }
   const document = e(Document, { title: `Daily Sales Report ${baseline.businessDate} v${form.version}` },
     page('main',
       e(View, { style: styles.split },
@@ -147,9 +167,11 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
           e(Text, { style: styles.heading }, 'Potato Corner'),
           e(Text, null, `Branch  ${baseline.branch.name} (${baseline.branch.code})`),
           e(Text, null, `Date  ${baseline.businessDate} · Asia/Manila`),
-          e(Text, null, `Finalized · Version ${form.version}`)),
+          e(Text, null, `Finalized · Version ${form.version}`),
+          ...(policy ? [e(Text, { key: 'policy' }, `Calculation policy ${policy}`)] : [])),
         e(View, { style: [styles.table, { width: '48%' }] },
-          line([{ text: 'Crew on Duty', width: 42 }, { text: 'Time In', width: 29 }, { text: 'Time Out', width: 29 }], true),
+          line([{ text: 'Crew on Duty', width: 42 }, { text: 'Time In', width: policy ? 21 : 29 }, { text: 'Time Out', width: policy ? 21 : 29 },
+            ...(policy ? [{ text: 'Day Hours', width: 16 }] : [])], true),
           ...(crew.length ? crew : [line([{ text: 'Unavailable · no effective attendance records', width: 100, align: 'left' }])]))),
       ...stockBlocks(form, DSR_SECTIONS.slice(0, 6), 12),
       e(View, { style: [styles.split, styles.space], wrap: false },
@@ -166,12 +188,14 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
         e(View, { style: [styles.table, { width: 186 }] },
           summaryLine('Total Sales', v('totalSales'), true), band('Less Expenses'),
           ...DSR_SUMMARY.map(([key, label]) => summaryLine(label, v(key))),
-          summaryLine('Cash On Hand', v('cashOnHand'), true))),
+          ...(policy ? [summaryLine('Expected Cash on Hand', v('drawerExpected'), true), summaryLine('Counted Cash', v('drawerCounted'), true),
+            summaryLine('Drawer Variance', v('drawerVariance'))] : [summaryLine('Cash On Hand', v('cashOnHand'), true)]))),
       e(View, { style: styles.split, wrap: false },
         e(View, { style: { flex: 1 } }, lowerFirst), denoms),
       ...lowerRest,
       ...(separateExpenses ? [] : [...expenseBlocks, ...unmapped, signature])),
     ...(separateExpenses ? expenseBlocks.map((block, index) => page(`expense-page.${index}`, block,
-      ...(index === expenseBlocks.length - 1 ? [...unmapped, signature] : []))) : []));
+      ...(index === expenseBlocks.length - 1 ? [...unmapped, signature] : []))) : []),
+    ...appendix.map((blocks, index) => page(`policy.${index}`, ...blocks)));
   return renderToBuffer(document);
 }

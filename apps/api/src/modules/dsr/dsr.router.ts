@@ -6,6 +6,7 @@ import { requirePasswordChange } from '../../middleware/require-password-change.
 import { cancelPdfWhenClientLeaves, renderPdfIsolated } from '../../lib/reports/pdf-render-pool.js';
 import { ReportError } from '../reports/reports.types.js';
 import { dsrAction, dsrService } from './dsr.service.js';
+import { renderDsrCsv } from './dsr-csv.js';
 
 const router: Router = Router();
 router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
@@ -58,6 +59,12 @@ router.get('/:branchId/:date/versions/:version/pdf', cancelPdfWhenClientLeaves, 
   const snapshot = await dsrService.version(params.branchId, params.date, params.version, actor(req));
   const pdf = await renderPdfIsolated('dsr', [snapshot]);
   res.type('application/pdf').set('Content-Disposition', `attachment; filename="DSR-${params.date}-v${params.version}.pdf"`).send(pdf);
+});
+
+router.get('/:branchId/:date/versions/:version/csv', async (req, res) => {
+  const params = version.parse(req.params);
+  const snapshot = await dsrService.version(params.branchId, params.date, params.version, actor(req));
+  res.type('text/csv').set('Content-Disposition', `attachment; filename="DSR-${params.date}-v${params.version}.csv"`).send(renderDsrCsv(snapshot));
 });
 
 const handleError: ErrorRequestHandler = (error, _req, res, next) => {

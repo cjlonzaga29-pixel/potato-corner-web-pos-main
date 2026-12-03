@@ -21,7 +21,7 @@ export function DsrPdfButtons({ path, date, version }: { path: string; date: str
   const [pdfError, setPdfError] = useState<Error | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
 
-  async function exportPdf(download: boolean) {
+  async function exportReport(download: boolean, format: 'pdf' | 'csv' = 'pdf') {
     setPdfError(null);
     const target = download ? null : window.open('', '_blank');
     if (!download && !target) {
@@ -31,14 +31,15 @@ export function DsrPdfButtons({ path, date, version }: { path: string; date: str
     if (target) target.opener = null;
     setPdfBusy(true);
     try {
-      const response = await fetchAuthenticated(`${path}/versions/${version}/pdf`);
-      if (!response.ok || !response.headers.get('content-type')?.includes('application/pdf')) throw new Error('Could not export this finalized PDF. Try again.');
+      const response = await fetchAuthenticated(`${path}/versions/${version}/${format}`);
+      const contentType = format === 'pdf' ? 'application/pdf' : 'text/csv';
+      if (!response.ok || !response.headers.get('content-type')?.includes(contentType)) throw new Error(`Could not export this finalized ${format.toUpperCase()}. Try again.`);
       const url = URL.createObjectURL(await response.blob());
       if (target) target.location.replace(url);
       else {
         const link = document.createElement('a');
         link.href = url;
-        link.download = `DSR-${date}-v${version}.pdf`;
+        link.download = `DSR-${date}-v${version}.${format}`;
         link.click();
       }
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -51,8 +52,9 @@ export function DsrPdfButtons({ path, date, version }: { path: string; date: str
   }
 
   return <div className="flex flex-wrap items-center gap-2">
-    <Button variant="outline" disabled={pdfBusy} onClick={() => void exportPdf(false)}>Open PDF</Button>
-    <Button variant="outline" disabled={pdfBusy} onClick={() => void exportPdf(true)}><Download className="mr-2 h-4 w-4" /> Download PDF</Button>
+    <Button variant="outline" disabled={pdfBusy} onClick={() => void exportReport(false)}>Open PDF</Button>
+    <Button variant="outline" disabled={pdfBusy} onClick={() => void exportReport(true)}><Download className="mr-2 h-4 w-4" /> Download PDF</Button>
+    <Button variant="outline" disabled={pdfBusy} onClick={() => void exportReport(true, 'csv')}>Download CSV</Button>
     <ErrorMessage error={pdfError} />
   </div>;
 }

@@ -9,6 +9,8 @@ import { getAccessibleBranchIds } from '../../lib/branch-access.js';
 import { manilaDateKey } from '../../lib/manila-time.js';
 import { ReportError } from '../reports/reports.types.js';
 import { dsrWindow, listDsrDates, readDsrSource } from './dsr-source.js';
+import { deriveStock } from './dsr-stock.js';
+import { policyTotals } from './dsr-totals.js';
 import { randomUUID } from 'node:crypto';
 
 const reason = z.string().trim().min(1, 'A correction reason is required.').max(500);
@@ -142,6 +144,16 @@ function draftForm(state: ReturnType<typeof reduceReport>, preparedBy: string): 
     return count == null ? null : new Prisma.Decimal(count).times(denomination).toFixed(2);
   })];
   recordedTotals.cashOnHand = recordedDrawer.some((value) => value == null) ? null : money(recordedDrawer);
+  if (state.baseline.calculationPolicyVersion) {
+    for (const row of included) if (row.kind === 'stock') deriveStock(values, row.id);
+    const summaries = policyTotals(included, values);
+    for (const [key, field] of Object.entries(state.baseline.fields)) {
+      if (key in summaries || /^(?:stock|sales|expense)Subtotal\./.test(key)) {
+        recordedTotals[key] = field.value;
+        values[key] = summaries[key]?.value ?? (key in summaries ? null : key.startsWith('stockSubtotal.') ? '0.000' : '0.00');
+      }
+    }
+  }
   return { baseline: state.baseline, values, rows: included, excludedRows, recordedTotals,
     correctedFields: [...state.active.keys()].filter((field) => Object.hasOwn(values, field)), preparedBy, version: state.last.version, finalizedAt: null };
 }
@@ -154,7 +166,7 @@ function blockersFor(state: ReturnType<typeof reduceReport>) {
   if (missing.length > nonCash.length && !blockers.some((message) => message.includes('drawer count'))) blockers.push('A recorded closing count is required.');
   for (const [, entry] of nonCash) blockers.push(`Source evidence is required for ${entry.label}.`);
   for (const [field, correction] of state.active) {
-    if (!Object.hasOwn(state.baseline.fields, field)) blockers.push(`Revert the correction for ${correction.label}, which is absent from the accepted source.`);
+    if (!state.baseline.fields[field]?.edit) blockers.push(`Revert the correction for ${correction.label}, which is absent or now calculated from the accepted source.`);
   }
   return blockers;
 }

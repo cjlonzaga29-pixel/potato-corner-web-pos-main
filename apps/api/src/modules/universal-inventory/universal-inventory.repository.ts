@@ -151,8 +151,8 @@ export const universalInventoryRepository = {
       orderBy: { createdAt: 'asc' },
     });
   },
-  findConversion(fromUnitId: string, toUnitId: string) {
-    return prisma.unitConversion.findUnique({ where: { fromUnitId_toUnitId: { fromUnitId, toUnitId } } });
+  findConversion(fromUnitId: string, toUnitId: string, client: Prisma.TransactionClient = prisma) {
+    return client.unitConversion.findUnique({ where: { fromUnitId_toUnitId: { fromUnitId, toUnitId } } });
   },
   createConversion(data: CreateUnitConversionData) {
     return prisma.unitConversion.create({
@@ -171,8 +171,8 @@ export const universalInventoryRepository = {
   findItemConversionById(id: string, tx?: Prisma.TransactionClient) {
     return (tx ?? prisma).inventoryItemUnitConversion.findUnique({ where: { id }, include: itemConversionInclude });
   },
-  findItemConversion(inventoryItemId: string, fromUnitId: string, toUnitId: string) {
-    return prisma.inventoryItemUnitConversion.findUnique({
+  findItemConversion(inventoryItemId: string, fromUnitId: string, toUnitId: string, client: Prisma.TransactionClient = prisma) {
+    return client.inventoryItemUnitConversion.findUnique({
       where: { inventoryItemId_fromUnitId_toUnitId: { inventoryItemId, fromUnitId, toUnitId } },
     });
   },

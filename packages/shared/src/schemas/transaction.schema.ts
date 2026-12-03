@@ -123,6 +123,7 @@ export const createTransactionSchema = z
     shift_id: z.uuid().optional(),
     items: z.array(cartItemSchema).min(1),
     payment_method: z.enum(paymentMethodValues),
+    sales_channel: z.enum(['pos', 'foodpanda', 'grab', 'other']).optional(),
     discount_type: checkoutDiscountTypeSchema.optional(),
     // PWD/Senior Citizen only — logged encrypted for BIR compliance.
     discount_id_reference: z.string().trim().min(1).optional(),
@@ -482,6 +483,7 @@ export const offlineTransactionItemSchema = z
     // the batch by this before processing, per the architecture doc's "sync
     // queue processes transactions in chronological order" rule.
     client_created_at: z.number().int().nonnegative(),
+    sales_channel: z.enum(['pos', 'foodpanda', 'grab', 'other']).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.payment_method === PAYMENT_METHOD.CASH && data.cash_tendered === undefined) {

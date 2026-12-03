@@ -13,7 +13,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ImageUpload } from '@/components/shared/forms/image-upload';
 import { manilaToday } from '@/lib/manila-date';
 import { useExpenseTypes } from '@/hooks/queries/use-expense-types';
-import { useCreateExpense, useUploadExpenseReceiptForExpense } from '@/hooks/queries/use-expenses';
+import { useCreateExpense, useUploadExpenseReceiptForExpense, type ExpenseRow } from '@/hooks/queries/use-expenses';
 
 interface CreateExpenseDialogProps {
   branchId: string;
@@ -33,6 +33,7 @@ export function CreateExpenseDialog({ branchId, preselectedTypeId, canManageType
   const [chosenTypeId, setChosenTypeId] = useState<string | null>(preselectedTypeId);
   const typeId = activeTypes.some((type) => type.id === chosenTypeId) ? chosenTypeId : null;
   const [amount, setAmount] = useState('');
+  const [funding, setFunding] = useState<ExpenseRow['funding']>();
   const [vendorName, setVendorName] = useState('');
   const [description, setDescription] = useState('');
   const [incurredAt, setIncurredAt] = useState(() => manilaToday());
@@ -83,6 +84,7 @@ export function CreateExpenseDialog({ branchId, preselectedTypeId, canManageType
           branch_id: branchId,
           expense_type_id: typeId,
           amount: Number(amount),
+          ...(funding && { funding }),
           vendor_name: vendorName || undefined,
           description: description || undefined,
           incurred_at: incurredAt,
@@ -184,6 +186,18 @@ export function CreateExpenseDialog({ branchId, preselectedTypeId, canManageType
               <Label htmlFor="expense-incurred-at">Date Incurred</Label>
               <Input id="expense-incurred-at" type="date" value={incurredAt} onChange={(e) => setIncurredAt(e.target.value)} disabled={Boolean(createdExpenseId)} />
             </div>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="expense-funding">Paid from</Label>
+            <Select value={funding ?? 'unknown'} onValueChange={(value) => setFunding(value === 'unknown' ? undefined : value as ExpenseRow['funding'])} disabled={Boolean(createdExpenseId)}>
+              <SelectTrigger id="expense-funding"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="unknown">Unknown</SelectItem>
+                <SelectItem value="drawer">Cash drawer</SelectItem>
+                <SelectItem value="digital">Digital payment</SelectItem>
+                <SelectItem value="outside_drawer">Funds outside the drawer</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1">
             <Label htmlFor="expense-vendor">Vendor (optional)</Label>

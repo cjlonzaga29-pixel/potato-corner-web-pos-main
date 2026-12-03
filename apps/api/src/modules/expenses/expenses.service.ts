@@ -23,6 +23,7 @@ interface ExpenseRow {
   category: string;
   expenseTypeId: string | null;
   expenseTypeName: string | null;
+  funding?: CreateExpenseData['funding'];
   expenseType: { id: string; name: string; isActive: boolean } | null;
   amount: { toNumber(): number };
   vendorName: string | null;
@@ -52,6 +53,7 @@ async function toResponse(row: ExpenseRow) {
     category: row.category,
     expense_type_id: row.expenseTypeId,
     expense_type_name: row.expenseTypeName,
+    funding: row.funding ?? null,
     expense_type_current_name: row.expenseType?.name ?? null,
     expense_type_is_active: row.expenseType?.isActive ?? null,
     amount: row.amount.toNumber(),
@@ -66,6 +68,7 @@ async function toResponse(row: ExpenseRow) {
 }
 
 interface CreateExpenseInput {
+  funding?: CreateExpenseData['funding'];
   branch_id: string;
   category?: string;
   expense_type_id?: string;
@@ -80,6 +83,7 @@ type UpdateExpenseInput = Partial<CreateExpenseInput>;
 /** What a retry of the same submission must match. Key order is fixed here, so equal submissions hash equally. */
 function requestHash(data: CreateExpenseInput): string {
   const fields = [data.branch_id, data.category ?? null, data.expense_type_id ?? null, data.amount.toFixed(2), data.vendor_name ?? null, data.description ?? null, data.incurred_at];
+  if (data.funding) fields.push(data.funding);
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 }
 
@@ -154,6 +158,7 @@ export const expensesService = {
       // here, under the category they chose; the repository stores the placeholder for a typed one.
       category: data.category ?? '',
       amount: data.amount,
+      funding: data.funding,
       vendorName: data.vendor_name,
       description: data.description,
       incurredAt: manilaDateStringToUtc(data.incurred_at),
@@ -229,6 +234,7 @@ export const expensesService = {
       ...(data.branch_id && { branchId: data.branch_id }),
       ...(data.category && { category: data.category }),
       ...(data.amount !== undefined && { amount: data.amount }),
+      ...(data.funding !== undefined && { funding: data.funding }),
       ...(data.vendor_name !== undefined && { vendorName: data.vendor_name }),
       ...(data.description !== undefined && { description: data.description }),
       ...(data.incurred_at && { incurredAt: manilaDateStringToUtc(data.incurred_at) }),

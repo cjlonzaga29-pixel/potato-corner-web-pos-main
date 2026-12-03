@@ -10,6 +10,7 @@ import { hasBranchAccess } from '../../lib/branch-access.js';
 import { requireActiveEmployee } from '../../middleware/require-active-employee.js';
 import { requirePasswordChange } from '../../middleware/require-password-change.js';
 import { validate } from '../../middleware/validate.js';
+import { drawerEventSchema, recordDrawerEvent } from './drawer-events.js';
 
 const router: Router = Router();
 
@@ -35,6 +36,17 @@ const listQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(25),
 });
+
+router.post('/drawer-events', authenticate, adminOrSupervisor, requireActiveEmployee, requirePasswordChange, validate(drawerEventSchema),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!requireUser(req, res)) return;
+      const result = await recordDrawerEvent(req.body, req.user);
+      res.json({ data: result, error: null, meta: null });
+    } catch (error) {
+      handleModuleError(error, res, next);
+    }
+  });
 
 router.post(
   '/open',

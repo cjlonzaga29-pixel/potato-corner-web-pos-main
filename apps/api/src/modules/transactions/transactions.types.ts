@@ -50,6 +50,8 @@ export interface CreateTransactionData {
   discountProofKey?: string;
   discountProofType?: ImageProofType;
   isOfflineTransaction: boolean;
+  clientOccurredAt?: Date;
+  salesChannel?: 'pos' | 'foodpanda' | 'grab' | 'other';
   offlineProvisionalNumber?: string;
   /** Task 209.47 — X-Device-ID request header, already sent on every request by apps/web/lib/api-client.ts. Persisted only when isOfflineTransaction is true. */
   deviceId?: string | null;
@@ -162,6 +164,7 @@ export interface OfflineTransactionItemInput {
   discountFlow?: 'manual_v1';
   manualDiscount?: ManualDiscountInput;
   clientCreatedAt: number;
+  salesChannel?: CreateTransactionData['salesChannel'];
 }
 
 export interface SyncOfflineTransactionsData {

@@ -1,4 +1,21 @@
 export const DSR_TEMPLATE_VERSION = 1;
+export const DSR_CALCULATION_POLICY_VERSION = 2;
+
+export const DSR_STOCK_METRICS = [
+  ['begin', 'Beginning'], ['delivery', 'Delivery'], ['transferIn', 'Transfer In'],
+  ['pullout', 'Pullout'], ['transferOut', 'Transfer Out within Pullout'], ['otherPullouts', 'Other Pullouts'],
+  ['total', 'Total Before Usage'], ['salesUsage', 'Sales Usage'], ['supplyUsage', 'Extra Supplies Usage'],
+  ['waste', 'Waste'], ['adjustments', 'Signed Adjustments'], ['reversals', 'Stock Reversals'],
+  ['other', 'Other Ledger Changes'], ['ending', 'Ending'], ['inventoryCost', 'Recorded Movement Cost (PHP)'],
+] as const;
+
+export const DSR_CHANNELS = [['pos', 'Walk-in / POS'], ['foodpanda', 'Foodpanda'], ['grab', 'Grab'], ['other', 'Other recorded channel'], ['unknown', 'Unknown channel']] as const;
+export const DSR_CASH_METRICS = [
+  ['drawerOpening', 'Opening Cash'], ['drawerCollections', 'Recorded Cash Collections'], ['drawerCashIn', 'Recorded Cash In'],
+  ['drawerRefunds', 'Recorded Cash Refunds'], ['drawerVoids', 'Cash Sale Voids'], ['drawerExpenses', 'Expenses Paid From Drawer'],
+  ['drawerCashOut', 'Recorded Cash Out'], ['drawerExpected', 'Expected Cash on Hand'], ['drawerCounted', 'Counted Cash'],
+  ['drawerVariance', 'Drawer Variance'], ['cashOnHand', 'Denomination Total'],
+] as const;
 
 export const DSR_SECTIONS = [
   'RAW MATERIALS', 'FLAVORED FRIES', 'CRUNCHY CHICKEN POPS', 'LOOPYS',
@@ -43,6 +60,9 @@ export interface DsrRow {
   detail?: string;
   kind?: 'sale' | 'stock' | 'supply' | 'expense' | 'manual';
   tender?: 'cash' | 'gcash' | 'maya' | 'other';
+  unitId?: string;
+  expenseTypeId?: string;
+  supplyKind?: 'free' | 'paid';
 }
 
 export interface DsrEvidence {
@@ -71,6 +91,7 @@ export interface DsrRowChange {
 
 export interface DsrBaseline {
   templateVersion: number;
+  calculationPolicyVersion?: number;
   businessDate: string;
   branch: { id: string; name: string; code: string };
   generatedAt: string;
@@ -110,6 +131,36 @@ export interface DsrForm {
   rows?: DsrRow[];
   excludedRows?: DsrRow[];
   recordedTotals?: Record<string, string | null>;
+}
+
+export function dsrPolicyRows(form: DsrForm) {
+  if (!form.baseline.calculationPolicyVersion) return [];
+  return [
+    { name: 'Sales Channels (PHP)', lines: DSR_CHANNELS.map(([key, label]) => ({ label, key: `channel.${key}` })) },
+    { name: 'Product Payment Methods (PHP)', lines: [
+      { key: 'cash', label: 'Cash' }, { key: 'gcash', label: 'GCash' }, { key: 'maya', label: 'Maya' },
+      { key: 'payment.card', label: 'Card' }, { key: 'other', label: 'Other / unspecified' },
+    ] },
+    { name: 'Cash Reconciliation (PHP)', lines: DSR_CASH_METRICS.map(([key, label]) => ({ label, key })) },
+    { name: 'Costs and Amounts (PHP)', lines: [
+      { label: 'Product sales after recorded discounts', key: 'totalSales' },
+      { label: 'Gross product lines', key: 'productGross' },
+      { label: 'Stock movement cost', key: 'inventoryCost' },
+      { label: 'Free supply inventory cost', key: 'supplyCost.free' },
+      { label: 'Paid supply inventory cost', key: 'supplyCost.paid' },
+      { label: 'Paid supply collections', key: 'supplyCollections' },
+      { label: 'Expenses', key: 'storeExpenses' },
+    ] },
+    { name: 'Section Quantity Subtotals', lines: Object.entries(form.baseline.fields)
+      .filter(([key]) => key.startsWith('stockSubtotal.')).map(([key, field]) => ({ key, label: field.label })) },
+    { name: 'Expense Type Subtotals (PHP)', lines: Object.entries(form.baseline.fields)
+      .filter(([key]) => key.startsWith('expenseSubtotal.')).map(([key, field]) => ({ key, label: field.label })) },
+    { name: 'Section Gross Sales (PHP)', lines: Object.entries(form.baseline.fields)
+      .filter(([key]) => key.startsWith('salesSubtotal.')).map(([key, field]) => ({ key, label: field.label })) },
+    ...(form.rows ?? form.baseline.rows).filter((row) => row.kind === 'stock').map((row) => ({
+      name: `${row.name} (${row.unit})`, lines: DSR_STOCK_METRICS.map(([key, label]) => ({ key: `${row.id}.${key}`, label })),
+    })),
+  ];
 }
 
 export interface DsrDetail {
@@ -154,7 +205,9 @@ export function dsrRowDetail(row: DsrRow, values: DsrForm['values'], corrected: 
   if (row.kind === 'supply') {
     const price = values[`${row.id}.price`];
     const amount = values[`${row.id}.amount`];
-    return [row.detail, price == null ? undefined : `PHP ${price} / unit`, `Collected PHP ${dsrDisplay(amount)}${corrected.includes(`${row.id}.amount`) ? '*' : ''}`].filter(Boolean).join(' · ');
+    const costKey = `${row.id}.inventoryCost`;
+    const cost = Object.hasOwn(values, costKey) ? `Inventory cost PHP ${dsrDisplay(values[costKey])}` : undefined;
+    return [row.detail, price == null ? undefined : `PHP ${price} / unit`, cost, `Collected PHP ${dsrDisplay(amount)}${corrected.includes(`${row.id}.amount`) ? '*' : ''}`].filter(Boolean).join(' · ');
   }
   return row.detail;
 }

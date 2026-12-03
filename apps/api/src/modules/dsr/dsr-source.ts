@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import {
-  DSR_DENOMINATIONS, DSR_SUMMARY, DSR_TEMPLATE_VERSION, PESO_DENOMINATIONS,
+  DSR_CALCULATION_POLICY_VERSION, DSR_CHANNELS, DSR_SUMMARY, DSR_TEMPLATE_VERSION,
   type DsrBaseline, type DsrDate, type DsrEvidence, type DsrField, type DsrRow, type DsrSection,
 } from '@potato-corner/shared';
 import { manilaDateKey, resolveDateRangeBoundary } from '../../lib/manila-time.js';
+import { compileStock, dsrMovementSelect, readStockAnchors } from './dsr-stock.js';
+import { compileDrawer } from './dsr-cash.js';
+import { policyTotals } from './dsr-totals.js';
 
 const CLOSED = ['closed', 'flagged'] as const;
 const DAY_MS = 86_400_000;
@@ -34,9 +37,11 @@ export async function listDsrDates(
     businessDate: string; version: number | null; hasActivity: boolean; kind: string | null;
   }[]>(Prisma.sql`
     WITH times AS (
-      SELECT created_at AS at FROM transactions WHERE branch_id = ${branchId} AND created_at < ${end}::timestamp
+      SELECT COALESCE(client_occurred_at, created_at) AS at FROM transactions
+      WHERE branch_id = ${branchId} AND COALESCE(client_occurred_at, created_at) < ${end}::timestamp
       UNION ALL SELECT refunded_at FROM transactions WHERE branch_id = ${branchId} AND refunded_at < ${end}::timestamp
       UNION ALL SELECT voided_at FROM transactions WHERE branch_id = ${branchId} AND voided_at < ${end}::timestamp
+      UNION ALL SELECT occurred_at FROM drawer_cash_events WHERE branch_id = ${branchId} AND occurred_at < ${end}::timestamp
       UNION ALL SELECT incurred_at FROM expenses WHERE branch_id = ${branchId} AND deleted_at IS NULL AND incurred_at < ${end}::timestamp
       UNION ALL SELECT created_at FROM extra_supply_issues WHERE branch_id = ${branchId} AND created_at < ${end}::timestamp
       UNION ALL SELECT created_at FROM inventory_stock_movements WHERE branch_id = ${branchId} AND created_at < ${end}::timestamp
@@ -81,10 +86,6 @@ export async function listDsrDates(
   }));
 }
 
-const inventoryItem = {
-  select: { id: true, name: true, deletedAt: true, baseUnit: { select: { id: true, code: true } }, category: { select: { code: true } } },
-} as const;
-
 function digest(input: unknown) {
   return createHash('sha256').update(JSON.stringify(input)).digest('hex');
 }
@@ -103,7 +104,7 @@ function attendanceTime(date: Date | null, businessDate: string): string | null 
 
 export async function readDsrSource(tx: Prisma.TransactionClient, branchId: string, businessDate: string): Promise<DsrBaseline> {
   const range = dsrWindow(businessDate);
-  const [branch, shifts, attendance, sales, refunds, voids, expenses, movements, legacyMovements, supplies] = await Promise.all([
+  const [branch, shifts, attendance, sales, refunds, voids, expenses, movements, legacyMovements, supplies, cashEvents] = await Promise.all([
     tx.branchRecord.findUniqueOrThrow({ where: { id: branchId }, select: { id: true, code: true, name: true } }),
     tx.shift.findMany({
       where: { branchId, startedAt: { lt: range.lt }, OR: [
@@ -112,9 +113,9 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
         { closedAt: range.gte, status: { in: [...CLOSED] } },
       ] },
       orderBy: [{ closedAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, status: true, startedAt: true, closedAt: true, terminatedAt: true, closingCashAmount: true,
+      select: { id: true, status: true, startedAt: true, closedAt: true, terminatedAt: true, openingCashAmount: true, closingCashAmount: true,
         cashierId: true, cashier: personName, closedBy: true,
-        denominations: { where: { countType: 'closing' }, orderBy: { id: 'asc' }, select: { id: true, count: true, denomination: true, totalValue: true } } },
+        denominations: { orderBy: { id: 'asc' }, select: { id: true, countType: true, count: true, denomination: true, totalValue: true } } },
     }),
     tx.attendanceRecord.findMany({
       where: { branchId, deletedAt: null, clockInServerTime: { lt: range.lt }, OR: [
@@ -127,27 +128,29 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
         employeeId: true, employee: personName },
     }),
     tx.transaction.findMany({
-      where: { branchId, createdAt: range }, orderBy: { id: 'asc' },
+      where: { branchId, OR: [{ clientOccurredAt: range }, { clientOccurredAt: null, createdAt: range }] }, orderBy: { id: 'asc' },
       select: { id: true, status: true, paymentMethod: true, totalAmount: true, discountAmount: true, subtotal: true,
-        createdAt: true, refundedAt: true, voidedAt: true, inventoryDeductionStatus: true,
+        createdAt: true, clientOccurredAt: true, salesChannel: true, syncedAt: true, amountTendered: true,
+        refundedAt: true, voidedAt: true, inventoryDeductionStatus: true,
         cashierId: true, cashierNameSnapshot: true, cashier: personName, isOfflineTransaction: true,
         items: { orderBy: { id: 'asc' }, select: { id: true, productId: true, productVariantId: true, productNameSnapshot: true,
           variantNameSnapshot: true, unitPriceSnapshot: true, quantity: true, lineTotal: true } } },
     }),
     tx.transaction.findMany({
       where: { branchId, status: 'refunded', refundedAt: range }, orderBy: { id: 'asc' },
-      select: { id: true, refundedAt: true, totalAmount: true, paymentMethod: true, refundedById: true, refundedBy: personName },
+      select: { id: true, refundedAt: true, totalAmount: true, paymentMethod: true, salesChannel: true, amountTendered: true, refundedById: true, refundedBy: personName },
     }),
     tx.transaction.findMany({
       where: { branchId, status: 'voided', voidedAt: range }, orderBy: { id: 'asc' },
-      select: { id: true, voidedAt: true, totalAmount: true, voidedById: true, voidedBy: personName },
+      select: { id: true, voidedAt: true, totalAmount: true, paymentMethod: true, salesChannel: true, amountTendered: true, voidedById: true, voidedBy: personName },
     }),
     tx.expense.findMany({ where: { branchId, incurredAt: range, deletedAt: null }, orderBy: { id: 'asc' },
       select: { id: true, amount: true, incurredAt: true, category: true, expenseTypeId: true, expenseTypeName: true,
-        createdAt: true, updatedAt: true, createdBy: true, creator: personName } }),
-    tx.inventoryStockMovement.findMany({ where: { branchId, createdAt: range }, orderBy: { id: 'asc' },
-      select: { id: true, inventoryItemId: true, inventoryItem, unitId: true, unit: { select: { code: true } }, quantityChange: true, movementType: true,
-        referenceType: true, referenceId: true, performedByUserId: true, performedByName: true, quantityBefore: true, quantityAfter: true, createdAt: true } }),
+        createdAt: true, updatedAt: true, createdBy: true, creator: personName, funding: true,
+        drawerCashEvent: { select: { id: true, occurredAt: true } } } }),
+    tx.inventoryStockMovement.findMany({
+      where: { branchId, createdAt: range }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: dsrMovementSelect,
+    }),
     tx.inventoryMovement.findMany({ where: { branchId, createdAt: range }, orderBy: { id: 'asc' },
       select: { id: true, createdAt: true, movementType: true, quantityChange: true, recordedBy: true } }),
     tx.extraSupplyIssue.findMany({
@@ -156,36 +159,42 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
         cashierId: true, cashier: personName, lines: { orderBy: { id: 'asc' }, select: {
           id: true, extraSupplyId: true, supplyVersion: true, supplyName: true, issueUnitName: true, quantity: true,
           inventoryItemId: true, inventoryItemName: true, baseUnitCode: true, baseQuantityTotal: true,
-          unitPrice: true, lineAmount: true,
+          unitPrice: true, lineAmount: true, unitCost: true, lineCost: true, costSource: true,
         } },
       },
     }),
+    tx.drawerCashEvent.findMany({ where: { branchId, occurredAt: range }, orderBy: { id: 'asc' },
+      select: { id: true, branchId: true, actorId: true, actor: personName, occurredAt: true, createdAt: true, direction: true, amount: true, expenseId: true,
+        expense: { select: { branchId: true, funding: true, amount: true } } } }),
   ]);
 
   const closingShifts = shifts.filter((s) => s.closedAt && s.closedAt >= range.gte && s.closedAt < range.lt && (s.status === 'closed' || s.status === 'flagged'));
   const blockers: string[] = [];
-  const hasActivity = Boolean(closingShifts.length || attendance.length || sales.length || refunds.length || voids.length || expenses.length || movements.length || legacyMovements.length || supplies.length);
+  const hasActivity = Boolean(closingShifts.length || attendance.length || sales.length || refunds.length || voids.length || expenses.length || movements.length || legacyMovements.length || supplies.length || cashEvents.length);
   if (businessDate >= manilaDateKey(new Date())) blockers.push('The Manila business date is still in progress.');
 
   const fields: Record<string, DsrField> = {};
   const rows: DsrRow[] = [];
   const notes = [
     'PHP. Total Sales shows posted collections after discounts. Product Amount shows gross sale lines.',
-    'GCash, Food Panda and Grab are collection lines. Store Expenses shows recorded expenses once.',
-    'Stock Usage shows recorded gross sale deductions and identified extra supply issues where applicable.',
-    'Items with unconfirmed paper sections appear separately. Stock valuation and settlement mappings remain unresolved.',
+    'Sales channels and payment methods are separate. Store Expenses includes each recorded expense once.',
+    'Stock movement date is the ledger posting date. A delayed sale deduction remains on that posting date.',
+    'Stock costs use historical snapshots. Missing cost remains unavailable.',
   ];
   if (legacyMovements.length) {
-    notes.push('Legacy inventory activity exists. Only canonical ledger activity is displayed, so coverage may be incomplete.');
-    if (!movements.length) blockers.push('Legacy inventory activity has no canonical movement evidence for this date.');
+    notes.push('Legacy inventory activity is listed in evidence. Its relationship to the canonical ledger is unverified.');
+    blockers.push('Legacy inventory activity prevents verifying complete stock evidence for this date.');
   }
-  notes.push('Unavailable stock fields lack verified historical counts or a paper valuation rule. Unavailable settlement and expense lines lack a verified mapping.');
+  if (sales.some((sale) => sale.isOfflineTransaction && !sale.clientOccurredAt)) notes.push('Some offline sales have no saved occurrence time. Their recorded entry date is used.');
 
   for (const record of attendance) {
     const name = nameOf(record.employee);
+    const effectiveEnd = record.clockOutServerTime ?? record.administrativelyTerminatedAt;
     fields[`crew.${record.id}.name`] = { label: `Crew · ${name}`, value: name, edit: 'text', required: true };
     fields[`crew.${record.id}.in`] = { label: `Time In · ${name}`, value: attendanceTime(record.clockInServerTime, businessDate), edit: 'text', required: true };
-    fields[`crew.${record.id}.out`] = { label: `Time Out · ${name}`, value: attendanceTime(record.clockOutServerTime, businessDate), edit: 'text', required: true, note: 'No effective server clock-out was recorded.' };
+    fields[`crew.${record.id}.out`] = { label: `Time Out · ${name}`, value: attendanceTime(effectiveEnd, businessDate), edit: 'text', required: true, note: 'No effective server clock-out was recorded.' };
+    fields[`crew.${record.id}.hours`] = { label: `Hours on this Manila date · ${name}`, value: effectiveEnd ?
+      (Math.max(0, Math.min(effectiveEnd.getTime(), range.lt.getTime()) - Math.max(record.clockInServerTime.getTime(), range.gte.getTime())) / 3_600_000).toFixed(3) : null };
   }
 
   const completed = sales.filter((sale) => sale.status === 'completed');
@@ -200,8 +209,12 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
   fields.voids = { label: 'Voids processed on this date', value: sum(voids, (sale) => sale.totalAmount).toFixed(2) };
   fields.refunds = { label: 'Refunds processed on this date', value: sum(refunds, (sale) => sale.totalAmount).toFixed(2) };
   fields.storeExpenses = { label: 'Store Expenses', value: sum(expenses, (expense) => expense.amount).toFixed(2), required: true };
+  fields['payment.card'] = { label: 'Card', value: null, note: 'Card is not a separately recorded payment method in this POS.' };
+  for (const [channel, label] of DSR_CHANNELS) {
+    fields[`channel.${channel}`] = { label, value: sum(completed.filter((sale) => (sale.salesChannel ?? 'unknown') === channel), (sale) => sale.totalAmount).toFixed(2) };
+  }
   for (const [key, label] of DSR_SUMMARY) {
-    fields[key] ??= { label, value: null, edit: 'money', note: 'The POS has no verified mapping to this paper line.' };
+    fields[key] ??= { label, value: null, note: 'No verified settlement or expense mapping is recorded for this line.' };
   }
 
   const sold = new Map<string, { row: DsrRow; quantity: number; amount: Prisma.Decimal; price: string }>();
@@ -222,39 +235,19 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
     fields[`${row.id}.amount`] = { label: `${row.name} · gross amount`, value: amount.toFixed(2) };
   }
 
-  const history = new Map<string, typeof movements>();
-  for (const movement of movements) {
-    const id = `stock.${movement.inventoryItemId}.${movement.unitId ?? 'unknown'}`;
-    const records = history.get(id) ?? [];
-    records.push(movement);
-    history.set(id, records);
-  }
-  for (const [id, records] of history) {
-    const first = records[0];
-    if (!first) continue;
-    const item = first.inventoryItem;
-    const section = inventorySections.get(item.category?.code ?? '') ?? 'UNMAPPED';
-    if (section === 'UNMAPPED') unmapped.add(item.name);
-    const unit = first.unit?.code ?? 'Unavailable';
-    rows.push({ id, section, name: item.name, unit, kind: 'stock' });
-    const quantity = (key: string, label: string, value: string | null, note?: string) => {
-      fields[`${id}.${key}`] = { label: `${item.name} · ${label} (${unit})`, value, note, edit: 'quantity', required: true };
-    };
-    quantity('begin', 'Beg.', null, 'Historical opening count is unavailable.');
-    quantity('delivery', 'Del.', first.unitId ? sum(records.filter((record) => record.movementType === 'RECEIVING'), (record) => record.quantityChange).toFixed(3) : null);
-    quantity('pullout', 'Pull out', null, 'Paper pullout mapping is missing.');
-    quantity('total', 'Total', null, 'Paper Total formula is missing.');
-    quantity('ending', 'Ending', null, 'Historical closing count is unavailable.');
-    const usage = records.filter((record) => record.movementType === 'SALE' || (section === 'OTHERS SUPPLIES' && record.movementType === 'ADJUSTMENT_OUT' && record.referenceType === 'extra_supply_issue'));
-    quantity('usage', 'Usage', first.unitId ? sum(usage, (record) => record.quantityChange.negated()).toFixed(3) : null);
-  }
-  if (history.size) blockers.push('Stock finalization requires an approved Pull out mapping, Total formula and historical boundary counts.');
-  if (unmapped.size) blockers.push(`Configure paper sections for: ${[...unmapped].sort().join(', ')}.`);
+  const anchors = await readStockAnchors(tx, branchId, range.gte, movements);
+  const stock = await compileStock(tx, movements, anchors, inventorySections);
+  Object.assign(fields, stock.fields);
+  rows.push(...stock.rows);
+  blockers.push(...stock.blockers);
+  for (const row of stock.rows) if (row.section === 'UNMAPPED') unmapped.add(row.name);
+  if (unmapped.size) notes.push(`No paper section mapping for: ${[...unmapped].sort().join(', ')}.`);
 
   for (const expense of expenses) {
     const id = `expense.${expense.id}`;
     const label = expense.expenseTypeName ?? (expense.expenseTypeId ? 'Unavailable expense type name' : expense.category.replaceAll('_', ' '));
-    rows.push({ id, section: 'EXPENSES', name: label, unit: 'PHP', kind: 'expense' });
+    rows.push({ id, section: 'EXPENSES', name: label, unit: 'PHP', kind: 'expense', expenseTypeId: expense.expenseTypeId ?? `legacy.${expense.category}`,
+      detail: `${expense.drawerCashEvent ? 'Linked cash-out' : expense.funding?.replaceAll('_', ' ') ?? 'Funding unknown'}` });
     fields[`${id}.amount`] = { label: `${label} · ${expense.id.slice(0, 8)} · expense amount`, value: expense.amount.toFixed(2), edit: 'money' };
   }
   for (const issue of supplies) {
@@ -266,7 +259,9 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
       const id = `supply.${entry.id}`;
       rows.push({ id, section: 'OTHERS SUPPLIES', name: entry.supplyName, unit: entry.issueUnitName, kind: 'supply',
         detail: `${issue.kind === 'paid' ? 'Paid' : 'Free'} · ${entry.quantity} issued · ${issue.referenceNumber}`,
-        tender: issue.kind === 'paid' ? issue.paymentMethod ?? undefined : undefined });
+        tender: issue.kind === 'paid' ? issue.paymentMethod ?? undefined : undefined, supplyKind: issue.kind });
+      fields[`${id}.inventoryCost`] = { label: `${entry.supplyName} · historical inventory cost`, value: entry.lineCost?.toFixed(4) ?? null,
+        note: entry.lineCost == null ? 'Inventory cost was not recorded.' : undefined };
       fields[`${id}.price`] = { label: `${entry.supplyName} · issue unit price`, value: entry.unitPrice?.toFixed(2) ?? null };
       fields[`${id}.amount`] = { label: `${entry.supplyName} · ${issue.referenceNumber} · collection`, value: entry.lineAmount.toFixed(2), edit: issue.kind === 'paid' ? 'money' : undefined };
     }
@@ -275,22 +270,22 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
     fields[`supplies.${method}`] = { label: `${method} paid supplies`, value: sum(supplies.filter((issue) => issue.paymentMethod === method), (issue) => issue.amountCollected).toFixed(2) };
   }
 
-  const closing = closingShifts.at(-1);
-  const counts = closing?.denominations ?? [];
-  const countedTotal = sum(counts, (count) => count.totalValue);
-  const unresolvedShift = shifts.some((shift) => shift.status !== 'closed' && shift.status !== 'flagged');
-  const usableCount = !unresolvedShift && closing?.closingCashAmount != null && counts.length > 0 && countedTotal.eq(closing.closingCashAmount)
-    && counts.every((count) => PESO_DENOMINATIONS.some((denomination) => count.denomination.eq(denomination)) && count.count >= 0 && count.denomination.times(count.count).eq(count.totalValue));
-  const cashActivity = sales.some((sale) => sale.status === 'completed' && sale.paymentMethod === 'cash')
-    || refunds.some((refund) => refund.paymentMethod === 'cash')
-    || supplies.some((issue) => issue.paymentMethod === 'cash');
-  if (cashActivity && !usableCount) blockers.push('Cash activity requires a recorded, reconciled closing drawer count.');
-  const countNote = 'No consistent closing drawer count was recorded.';
-  for (const denomination of DSR_DENOMINATIONS) {
-    const count = counts.filter((entry) => entry.denomination.eq(denomination)).reduce((total, entry) => total + entry.count, 0);
-    fields[`cash.${denomination}`] = { label: `${denomination} peso count`, value: usableCount ? String(count) : null, note: countNote, edit: usableCount ? 'count' : undefined, required: cashActivity };
+  const recordedInDrawer = (sale: Pick<(typeof sales)[number], 'paymentMethod' | 'salesChannel' | 'amountTendered' | 'totalAmount'>) =>
+    sale.paymentMethod !== 'cash' || !sale.salesChannel || sale.salesChannel === 'pos' || (sale.amountTendered != null && sale.amountTendered.gte(sale.totalAmount));
+  const drawer = compileDrawer({ range, shifts, sales: sales.filter(recordedInDrawer), refunds: refunds.filter(recordedInDrawer),
+    voids: voids.filter(recordedInDrawer), expenses, events: cashEvents,
+    supplyCash: sum(supplies.filter((issue) => issue.kind === 'paid' && issue.paymentMethod === 'cash'), (issue) => issue.amountCollected) });
+  if ([...sales, ...refunds, ...voids].some((sale) => !recordedInDrawer(sale))) {
+    for (const key of ['drawerExpected', 'drawerVariance']) {
+      const field = drawer.fields[key];
+      if (field) field.value = null;
+    }
+    notes.push('Cash reconciliation incomplete. A non-POS cash payment has no recorded drawer receipt.');
   }
-  fields['cash.coins'] = { label: 'Centavo subtotal (PHP)', value: usableCount ? sum(counts.filter((count) => count.denomination.lt(1)), (count) => count.totalValue).toFixed(2) : null, note: countNote, edit: usableCount ? 'money' : undefined, required: cashActivity };
+  Object.assign(fields, drawer.fields);
+  Object.assign(fields, policyTotals(rows, Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value]))));
+  blockers.push(...drawer.blockers);
+  notes.push(...drawer.notes);
 
   const evidence: DsrEvidence[] = [];
   const record = (source: string, id: string, label: string, at: Date | null, raw: unknown, actor?: DsrEvidence['actor'], facts?: DsrEvidence['facts']) => {
@@ -298,9 +293,10 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
   };
   for (const sale of sales) {
     const cashier = { id: sale.cashierId, name: sale.cashierNameSnapshot ?? nameOf(sale.cashier) };
-    const facts = { status: sale.status, tender: sale.paymentMethod, amount: sale.totalAmount.toFixed(2), discount: sale.discountAmount.toFixed(2), offline: String(sale.isOfflineTransaction) };
-    record('transactions', sale.id, 'Sale', sale.createdAt, [sale.createdAt, sale.inventoryDeductionStatus, sale.refundedAt, sale.voidedAt], cashier, facts);
-    for (const item of sale.items) record('transaction_items', item.id, item.productNameSnapshot, sale.createdAt, item, cashier, {
+    const occurred = sale.clientOccurredAt ?? sale.createdAt;
+    const facts = { status: sale.status, channel: sale.salesChannel, occurredAt: sale.clientOccurredAt?.toISOString() ?? (sale.isOfflineTransaction ? null : occurred.toISOString()), enteredAt: sale.createdAt.toISOString(), tender: sale.paymentMethod, amount: sale.totalAmount.toFixed(2), discount: sale.discountAmount.toFixed(2), offline: String(sale.isOfflineTransaction) };
+    record('transactions', sale.id, 'Sale', occurred, [sale.createdAt, sale.clientOccurredAt, sale.syncedAt, sale.inventoryDeductionStatus, sale.refundedAt, sale.voidedAt], cashier, facts);
+    for (const item of sale.items) record('transaction_items', item.id, item.productNameSnapshot, occurred, item, cashier, {
       saleId: sale.id, productId: item.productId, variantId: item.productVariantId, variant: item.variantNameSnapshot,
       quantity: String(item.quantity), amount: item.lineTotal.toFixed(2), unitPrice: item.unitPriceSnapshot.toFixed(2),
     });
@@ -308,11 +304,12 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
   for (const row of refunds) record('refunds', row.id, 'Refund', row.refundedAt, row, row.refundedById ? { id: row.refundedById, name: row.refundedBy ? nameOf(row.refundedBy) : null } : undefined, { saleId: row.id, amount: row.totalAmount.toFixed(2) });
   for (const row of voids) record('voids', row.id, 'Void', row.voidedAt, row, row.voidedById ? { id: row.voidedById, name: row.voidedBy ? nameOf(row.voidedBy) : null } : undefined, { saleId: row.id, amount: row.totalAmount.toFixed(2) });
   for (const row of expenses) record('expenses', row.id, row.expenseTypeName ?? row.category, row.incurredAt, row, { id: row.createdBy, name: nameOf(row.creator) }, {
-    typeId: row.expenseTypeId, amount: row.amount.toFixed(2), enteredAt: row.createdAt.toISOString(),
+    typeId: row.expenseTypeId, amount: row.amount.toFixed(2), enteredAt: row.createdAt.toISOString(), funding: row.funding, cashEvent: row.drawerCashEvent?.id ?? null,
   });
-  for (const row of movements) record('inventory_stock_movements', row.id, row.inventoryItem.name, row.createdAt, row, row.performedByUserId ? { id: row.performedByUserId, name: row.performedByName } : undefined, {
+  for (const row of [...anchors, ...movements]) record('inventory_stock_movements', row.id, row.inventoryItem.name, row.createdAt, row, row.performedByUserId ? { id: row.performedByUserId, name: row.performedByName } : undefined, {
     inventoryItemId: row.inventoryItemId, type: row.movementType, quantity: row.quantityChange.toFixed(3), unitId: row.unitId, unit: row.unit?.code ?? null,
-    reference: row.referenceId,
+    reference: row.referenceId, referenceType: row.referenceType, before: row.quantityBefore.toString(), after: row.quantityAfter.toString(),
+    unitCost: row.unitCost?.toString() ?? null, totalCost: row.totalCost?.toString() ?? null,
   });
   for (const row of legacyMovements) record('inventory_movements', row.id, 'Legacy inventory movement', row.createdAt, row, row.recordedBy ? { id: row.recordedBy, name: null } : undefined, { type: row.movementType, quantity: row.quantityChange.toFixed(3) });
   for (const row of attendance) record('attendance_records', row.id, nameOf(row.employee), row.clockInServerTime, row, { id: row.employeeId, name: nameOf(row.employee) }, { clockOut: row.clockOutServerTime?.toISOString() ?? null });
@@ -320,7 +317,7 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
     record('shifts', row.id, 'Shift', row.startedAt, row, { id: row.cashierId, name: nameOf(row.cashier) }, {
       closedById: row.closedBy, closedAt: row.closedAt?.toISOString() ?? null,
     });
-    for (const count of row.denominations) record('shift_cash_denominations', count.id, 'Closing denomination', row.closedAt, count);
+    for (const count of row.denominations) record('shift_cash_denominations', count.id, `${count.countType} denomination`, count.countType === 'opening' ? row.startedAt : row.closedAt, count);
   }
   for (const issue of supplies) {
     const cashier = { id: issue.cashierId, name: nameOf(issue.cashier) };
@@ -328,14 +325,18 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
     for (const item of issue.lines) record('extra_supply_issue_lines', item.id, item.supplyName, issue.createdAt, item, cashier, {
       issueId: issue.id, supplyId: item.extraSupplyId, inventoryItemId: item.inventoryItemId, unit: item.issueUnitName,
       quantity: String(item.quantity), amount: item.lineAmount.toFixed(2), unitPrice: item.unitPrice?.toFixed(2) ?? null,
+      costSource: item.costSource, inventoryCost: item.lineCost?.toFixed(4) ?? null,
     });
   }
+  for (const event of cashEvents) record('drawer_cash_events', event.id, event.direction, event.occurredAt, event, { id: event.actorId, name: nameOf(event.actor) }, {
+    amount: event.amount.toFixed(2), expenseId: event.expenseId, enteredAt: event.createdAt.toISOString(),
+  });
   const records: Record<string, string[]> = {};
   for (const entry of evidence) (records[entry.source] ??= []).push(entry.id);
 
   return {
-    templateVersion: DSR_TEMPLATE_VERSION, businessDate, branch, generatedAt: new Date().toISOString(),
-    fingerprint: digest([2, branch, evidence, blockers]),
+    templateVersion: DSR_TEMPLATE_VERSION, calculationPolicyVersion: DSR_CALCULATION_POLICY_VERSION, businessDate, branch, generatedAt: new Date().toISOString(),
+    fingerprint: digest([DSR_CALCULATION_POLICY_VERSION, branch, evidence, fields, blockers]),
     sources: { start: range.gte.toISOString(), end: range.lt.toISOString(), records },
     hasActivity, evidence,
     crewIds: attendance.map((record) => record.id), rows: rows.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)), fields, notes, blockers,

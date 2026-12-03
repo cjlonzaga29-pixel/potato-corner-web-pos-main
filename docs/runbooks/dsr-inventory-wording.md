@@ -29,3 +29,24 @@ The existing Adjustment (Out) action filter uses the stored movement type, so it
 - **Unit Price and Amount** on the paper inventory section need a confirmed price basis before mapping them to the app. Existing inventory reports expose cost. A missing conversion remains a dash and a missing cost remains unavailable under the current report rules.
 
 The reports use their downloadable PDFs as print layouts. The DSR's separate transaction-detail PDF remains the transaction report, and the existing receipts keep their own print workflow.
+
+## PostgreSQL verification
+
+On 2026-12-03, the three P59 files that could not start in the earlier run were verified at implementation SHA `869342065deb886d8f11f232f94732c44f7ead85`. The earlier log showed a connection refusal at the local fixture port during setup.
+
+The rerun used a fresh disposable embedded PostgreSQL 18 cluster bound to loopback, with generated test signing and encryption material and no inherited application credentials. The repository runner set `DATABASE_URL`, `DIRECT_URL`, and `TEST_DATABASE_URL` to the new cluster, ran `npx prisma migrate deploy`, and stopped Postgres after the test process exited. CI and offline npm mode were enabled. The command below ran from `apps/api` with the repository's existing Vitest deadlines and serial file execution.
+
+```powershell
+node node_modules/tsx/dist/cli.mjs scripts/with-test-postgres.ts "node node_modules/vitest/vitest.mjs run --no-file-parallelism src/modules/reports/p59-discount-report.integration.test.ts src/modules/reports/p59-export-coverage.integration.test.ts src/modules/reports/p59-report-coverage.integration.test.ts"
+```
+
+| Step or suite | Passed | Failed | Skipped | Exit |
+|---|---:|---:|---:|---:|
+| `npx prisma migrate deploy` | 114 migrations | 0 | 0 | 0 |
+| `p59-discount-report.integration.test.ts` | 12 | 0 | 0 | |
+| `p59-export-coverage.integration.test.ts` | 3 | 0 | 0 | |
+| `p59-report-coverage.integration.test.ts` | 11 | 0 | 0 | |
+| Vitest total | 26 | 0 | 0 | 0 |
+| Embedded runner including teardown | | | | 0 |
+
+The three files ran in one Vitest process with one shared exit code. The earlier web, shared, API, build, browser, and export evidence remains applicable because the follow-up changes documentation only. The branch is ready for PR review. The paper-field decisions above remain open.

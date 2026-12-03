@@ -4,6 +4,8 @@
 
 See the [DSR inventory wording runbook](runbooks/dsr-inventory-wording.md) for the label-to-data mapping and owner decisions that remain open. The work is on the local `feature/dsr-inventory-wording` branch based on fetched `origin/main` at `9c324e5976ccd7cc18015cd4a56127b81a0ea3be`.
 
+PostgreSQL follow-up verified implementation `869342065deb886d8f11f232f94732c44f7ead85` on a fresh local embedded cluster. All 114 migrations applied and the three previously blocked P59 suites passed 26 tests with zero failures and zero skips. The runner, migrations, and Vitest exited 0. The [runbook records the exact command and counts](runbooks/dsr-inventory-wording.md#postgresql-verification). Ready for PR review.
+
 ## Supervisor payroll workflow
 
 The local branch is `feature/supervisor-payroll-workflow`, started from `0a50d0d7cf3e84d502269746bdf245229aaf905a`. Supervisor Payroll now uses a cutoff employee roster and calendar, effective branch policies, audited corrections and approvals, and per-employee payslips. Supervisor and Admin reports read the same finalized lines. Legacy cutoff payroll and its historical amounts remain available.

@@ -60,7 +60,7 @@ if (build) {
   if (!browser) env.DSR_SKIP_BROWSER = '1';
 }
 
-const suite = process.argv.includes('--regression')
+const suite = process.argv.includes('--full') ? '' : process.argv.includes('--regression')
   ? [
     'src/modules/dsr/dsr.integration.test.ts', 'src/modules/extra-supplies/p61-extra-supplies.integration.test.ts',
     'src/modules/expenses/expenses.service.test.ts', 'src/modules/cash/cash.service.test.ts', 'src/modules/product-components/unit-conversion.util.test.ts',

@@ -19,6 +19,7 @@ CREATE TABLE "drawer_cash_events" (
   "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CHECK ("expense_id" IS NULL OR "direction" = 'cash_out')
 );
+ALTER TABLE "drawer_cash_events" ENABLE ROW LEVEL SECURITY;
 CREATE INDEX "drawer_cash_events_branch_id_occurred_at_idx" ON "drawer_cash_events" ("branch_id", "occurred_at");
 CREATE INDEX "transactions_branch_client_occurred_idx" ON "transactions" ("branch_id", "client_occurred_at") WHERE "client_occurred_at" IS NOT NULL;
 

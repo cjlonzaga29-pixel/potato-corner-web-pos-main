@@ -569,6 +569,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
       expect(after[0]?.count).toBeGreaterThan(0n);
       expect(await tx.$queryRaw`SELECT COUNT(*) AS count FROM transactions WHERE client_occurred_at IS NOT NULL OR sales_channel IS NOT NULL`).toEqual([{ count: 0n }]);
       expect(await tx.$queryRaw`SELECT COUNT(*) AS count FROM expenses WHERE funding IS NOT NULL`).toEqual([{ count: 0n }]);
+      expect(await tx.$queryRaw`SELECT relrowsecurity AS enabled FROM pg_class WHERE oid = 'drawer_cash_events'::regclass`).toEqual([{ enabled: true }]);
       await tx.$executeRaw`INSERT INTO drawer_cash_events (id, branch_id, actor_id, direction, reason, amount, occurred_at)
         VALUES ('legacy-cash-fixture', ${branchId}, ${supervisorId}, 'cash_in', 'Synthetic evidence', 1.00, '2026-11-15')`;
       await tx.$executeRaw`DROP SCHEMA dsr_policy_rehearsal CASCADE`;

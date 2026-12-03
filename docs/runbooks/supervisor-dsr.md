@@ -55,7 +55,13 @@ New snapshots use calculation policy 2. Existing finalized snapshots keep policy
 
 ## Migration, rollout and rollback
 
-Apply 20261203150000_dsr_calculation_evidence before starting a compatible API. It adds nullable client occurrence and channel fields to transactions, nullable funding to expenses, and a guarded drawer cash event table. Existing operational rows and report snapshots are preserved. No backfill is required. The earlier row-change migration remains a prerequisite. The disposable rehearsal applies the checked-in new DDL against populated pre-policy example tables and checks that legacy values survive and new fields stay null.
+The release adds these migrations in order before starting a compatible API.
+
+1. `20261203130000_supervisor_dsr` creates branch/date reports and append-only version events.
+2. `20261203140000_dsr_report_row_changes` adds the row-change event kind while retaining the finalization index and immutability trigger.
+3. `20261203150000_dsr_calculation_evidence` adds nullable client occurrence and channel fields to transactions, nullable expense funding, and a drawer cash event table with immutability and row-level security.
+
+Existing operational rows and report snapshots are preserved. No backfill is required. The disposable rehearsal applies the checked-in new DDL against populated pre-policy example tables and checks that legacy values survive and new fields stay null.
 
 After policy 2 or drawer evidence exists, retain the additive schema on rollback. An older API can continue its preexisting operations, but pause DSR policy 2 publication and export through older readers until a compatible API and web app are restored. Old readers do not render the policy 2 reconciliation appendices. Dropping the new columns or table after capture would lose evidence. Preserve immutable finalizations and drawer events.
 

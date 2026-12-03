@@ -1,0 +1,76 @@
+Branch,Date,Version,Policy,Section,Row ID,Particular,Unit,Metric,Recorded,Reported,Provenance
+DSR Test,2026-11-24,3,2,Summary,,,,Cash collections,64.00,64.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Grab,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Maya collections,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,GCash collections,75.00,215.50,Report-only
+DSR Test,2026-11-24,3,2,Summary,,,,Other collections,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Voids processed on this date,35.00,35.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,1 peso count,0,0,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,5 peso count,0,0,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Salary,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,10 peso count,0,0,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,20 peso count,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,50 peso count,0,0,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Refunds processed on this date,75.00,75.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,100 peso count,2,2,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,200 peso count,0,0,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,500 peso count,0,0,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,1000 peso count,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Discounts on completed sales,10.00,10.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Food Panda,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Centavo subtotal (PHP),0.25,0.25,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cashOnHand,1220.25,1220.25,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,totalSales,139.00,279.50,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Cash Advance,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Walk-in / POS,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Delivery Fee,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Cash Sale Voids,35.00,35.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Grab,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Recorded Cash In,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Card,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,productGross,149.00,149.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.1,Unavailable,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.5,Unavailable,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Other recorded channel,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Recorded Cash Out,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Counted Cash,1220.25,1220.25,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Opening Cash,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Recorded Cash Refunds,75.00,75.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Signed stock movement cost,0.0000,0.0000,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Store Expenses,28.00,26.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash paid supplies,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,maya paid supplies,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.10,Unavailable,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.20,Unavailable,20.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.50,Unavailable,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Expected Cash on Hand,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Expenses Paid From Drawer,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Drawer Variance,Unavailable,Unavailable,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,gcash paid supplies,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,other paid supplies,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,totalCollected,139.00,279.50,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.100,Unavailable,200.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.200,Unavailable,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.500,Unavailable,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Unknown channel,139.00,139.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Free supply inventory cost,0.0000,0.0000,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Paid supply inventory cost,0.0000,0.0000,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.1000,Unavailable,1000.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Foodpanda,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Recorded Cash Collections,149.00,149.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,supplyCollections,0.00,0.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,FLAVORED FRIES · gross product sales (PHP),149.00,149.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,miscellaneous (legacy),4.00,4.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Time In · Renamed employee Fixture,00:00,00:00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Time Out · Renamed employee Fixture,21:00,21:00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Crew · Renamed employee Fixture,Renamed employee Fixture,Renamed employee Fixture,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Hours on this Manila date · Renamed employee Fixture,21.000,21.000,Recorded or calculated
+DSR Test,2026-11-24,3,2,OTHERS SUPPLIES,manual.e0e5ca01-3c88-43f7-971f-c351a7dbb05c,Paper count note,pc,manual.e0e5ca01-3c88-43f7-971f-c351a7dbb05c.usage,Unavailable,1,Report-only
+DSR Test,2026-11-24,3,2,RAW MATERIALS,manual.e678e5f6-b083-459a-b38a-194198192edc,Fixture manual annotation,pc,manual.e678e5f6-b083-459a-b38a-194198192edc.usage,Unavailable,2,Report-only
+DSR Test,2026-11-24,3,2,EXPENSES,expense.33faf476-61a9-429c-9856-1946d3c0d79d,Original supplies type,PHP,Original supplies type · 33faf476 · expense amount,24.00,22.00,Report-only
+DSR Test,2026-11-24,3,2,EXPENSES,expense.666ba053-fa7d-4e2a-b979-3d4cec124214,miscellaneous,PHP,miscellaneous · 666ba053 · expense amount,4.00,4.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Original supplies type (ba32f2af),24.00,22.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.51e9344bae4a87302c87ce2b464c80e7e101a3efa2141239ee8a59c8b104f440,Flavored Fries · Large,pc,Flavored Fries · Large · historical unit price,80.00,80.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.6472f097e087bd5f1e9aefe40bbfce734b7ab0e76516ae99b96f55067c3d4f05,Flavored Fries · Large,pc,Flavored Fries · Large · historical unit price,69.00,69.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.51e9344bae4a87302c87ce2b464c80e7e101a3efa2141239ee8a59c8b104f440,Flavored Fries · Large,pc,Flavored Fries · Large · gross amount,80.00,80.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.6472f097e087bd5f1e9aefe40bbfce734b7ab0e76516ae99b96f55067c3d4f05,Flavored Fries · Large,pc,Flavored Fries · Large · gross amount,69.00,69.00,Recorded or calculated

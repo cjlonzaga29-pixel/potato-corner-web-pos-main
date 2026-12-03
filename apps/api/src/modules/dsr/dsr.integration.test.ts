@@ -330,13 +330,14 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
 
   it('exports selected saved values and preserves the old version after revision', async () => {
     await prisma.product.update({ where: { id: productId }, data: { name: 'Renamed product' } });
-    const deletionEnabled = config.productPermanentDeleteEnabled;
-    config.productPermanentDeleteEnabled = true;
+    const fixtureConfig = config as { productPermanentDeleteEnabled: boolean };
+    const deletionEnabled = fixtureConfig.productPermanentDeleteEnabled;
+    fixtureConfig.productPermanentDeleteEnabled = true;
     const deletedProduct = await fetch(`${base}/api/products/${productId}`, {
       method: 'DELETE', headers: { Authorization: `Bearer ${supervisorToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ confirm: 'PERMANENTLY_DELETE' }),
     }).finally(() => {
-      config.productPermanentDeleteEnabled = deletionEnabled;
+      fixtureConfig.productPermanentDeleteEnabled = deletionEnabled;
     });
     expect(deletedProduct.status, deletedProduct.ok ? undefined : await deletedProduct.text()).toBe(200);
     expect(await prisma.product.findUnique({ where: { id: productId } })).toBeNull();

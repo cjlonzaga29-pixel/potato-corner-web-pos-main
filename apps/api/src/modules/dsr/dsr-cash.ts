@@ -31,7 +31,8 @@ export function compileDrawer(input: {
   const first = chronological[0];
   const last = chronological.at(-1);
   const opening = first && first.startedAt >= range.gte ? verifiedCount(first, 'opening') : null;
-  const closing = last?.closedAt && last.closedAt >= range.gte && last.closedAt < range.lt ? verifiedCount(last, 'closing') : null;
+  const endingShift = last?.closedAt && last.closedAt >= range.gte && last.closedAt < range.lt ? last : undefined;
+  const closing = verifiedCount(endingShift, 'closing');
   const sales = sum(input.sales.filter((row) => row.paymentMethod === 'cash'), (row) => row.totalAmount);
   const refunds = sum(input.refunds.filter((row) => row.paymentMethod === 'cash'), (row) => row.totalAmount);
   const voids = sum(input.voids.filter((row) => row.paymentMethod === 'cash'), (row) => row.totalAmount);
@@ -77,13 +78,15 @@ export function compileDrawer(input: {
     if (unresolved || !floatContinuous) notes.push('Cash reconciliation incomplete. Shift closure or float handoff evidence is incomplete.');
   }
   if (beforeOpening) notes.push('Cash reconciliation incomplete. Cash activity occurred before the first verified opening count.');
-  if (afterClosing) notes.push('Cash activity occurred after the displayed count. A count covering the later activity is required.');
-  if (cashActivity && (!closing || unresolved || afterClosing)) blockers.push('Cash activity requires a recorded closing drawer count and resolved shifts.');
+  if (afterClosing) notes.push('Cash activity occurred after the displayed count. Variance is unavailable.');
+  if (!closing && cashActivity) notes.push('Counted Cash is unavailable because no verified closing denomination count was recorded.');
+  if (cashActivity && unresolved) blockers.push('Resolve the open or unsettled shifts that affect this day’s drawer activity.');
+  if (cashActivity && endingShift?.closingCashAmount != null && !closing) blockers.push('The recorded closing drawer count conflicts with its denominations.');
   if (invalidLink) blockers.push('A recorded cash-out conflicts with the branch, funding or amount of its linked expense.');
   for (const denomination of DSR_DENOMINATIONS) {
     const count = closing?.rows.find((entry) => entry.denomination.eq(denomination))?.count ?? 0;
-    fields[`cash.${denomination}`] = { label: `${denomination} peso count`, value: closing ? String(count) : null, edit: 'count', required: cashActivity };
+    fields[`cash.${denomination}`] = { label: `${denomination} peso count`, value: closing ? String(count) : null, edit: 'count' };
   }
-  fields['cash.coins'] = { label: 'Centavo subtotal (PHP)', value: closing ? sum(closing.rows.filter((count) => count.denomination.lt(1)), (count) => count.totalValue).toFixed(2) : null, edit: 'money', required: cashActivity };
+  fields['cash.coins'] = { label: 'Centavo subtotal (PHP)', value: closing ? sum(closing.rows.filter((count) => count.denomination.lt(1)), (count) => count.totalValue).toFixed(2) : null, edit: 'money' };
   return { fields, blockers, notes };
 }

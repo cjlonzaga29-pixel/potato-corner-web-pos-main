@@ -307,7 +307,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(excluded.data.form.excludedRows?.[0]?.id).toBe(stockRow);
     expect((await call(brokenPath, { action: 'finalize', sequence: excluded.data.sequence })).error?.code).toBe('DSR_INCOMPLETE');
     const uncounted = await call<DsrDetail>(`${branchId}/2026-11-25`, { action: 'open' });
-    expect(uncounted.data.blockers.join(' ')).toContain('recorded closing drawer count');
+    expect(uncounted.data.blockers.join(' ')).toContain('open or unsettled shifts');
 
     const result = await call<DsrDetail>(`${branchId}/${day}`, { action: 'open' });
     expect(result.status, JSON.stringify(result.error)).toBe(200);
@@ -386,6 +386,15 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(review.sourceReview?.fields.drawerExpected?.value).toBeNull();
     expect(review.sourceReview?.fields.drawerCounted?.value).toBe('145.00');
     expect(review.sourceReview?.notes).toContain('Cash reconciliation incomplete. At least one expense has unknown funding.');
+
+    const noCloseDate = '2026-11-14';
+    expect((await drawerEvent({ ...cashIn, id: randomUUID(), occurred_at: `${noCloseDate}T03:00:00Z` })).status).toBe(200);
+    const noClosePath = `${branchId}/${noCloseDate}`;
+    const noClose = (await call<DsrDetail>(noClosePath, { action: 'open' })).data;
+    expect(noClose.form.values).toMatchObject({ drawerCashIn: '20.00', drawerExpected: null, drawerCounted: null, drawerVariance: null });
+    expect(noClose.blockers).toEqual([]);
+    const noCloseFinal = (await call<DsrDetail>(noClosePath, { action: 'finalize', sequence: noClose.sequence })).data;
+    expect(noCloseFinal.form.finalizedAt).toBeTruthy();
   });
 
   it('requires reasons, preserves reversals and keeps operational rows intact', async () => {

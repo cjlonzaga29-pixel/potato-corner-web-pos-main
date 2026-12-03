@@ -45,7 +45,7 @@ The expense form records Paid from when known, with an explicit Unknown choice. 
 
 **Expected cash = first verified opening float + recorded cash receipts + cash in − recorded cash refunds − cash sale voids − drawer-funded expenses − other recorded cash out.** Cash receipts include cash-paid supplies once. Cash refunds and voids reduce cash once at their action timestamp after their original receipt was counted at its occurrence. A platform sale marked Cash requires recorded tender evidence before inclusion as a drawer receipt. A linked cash-out is allocated to drawer expense on its cash occurrence date and excluded from other cash out. Source cash in/out is recorded through POST /api/cash/drawer-events by an authorized Admin or assigned Supervisor using a stable UUID, reason and occurrence timestamp. This endpoint is separate from report editing. Cash events are append-only, and a linked expense can be attached once.
 
-The first opening float is included once. Later shifts require a counted close and a matching next opening, with any intervening recorded cash events applied once. Missing opening, unresolved shifts, unknown expense funding, contradictory links or activity before opening leave the expectation incomplete. Counted Cash is the real recorded closing denomination count. Variance is Counted Cash − Expected Cash when both cover the same activity. A count before later cash activity is disclosed and requires review. Denominations changed in the report are assertions, and they never alter Counted Cash, source expense funding, expected cash or variance.
+The first opening float is included once. Later shifts require a counted close and a matching next opening, with any intervening recorded cash events applied once. Missing opening, unresolved shifts, unknown expense funding, contradictory links or activity before opening leave the expectation incomplete. Counted Cash is the real recorded closing denomination count. Variance is Counted Cash − Expected Cash when both cover the same activity. A missing count leaves those fields unavailable. Cash-affecting unresolved shifts and contradictory recorded counts require resolution, while an elapsed date with no closing event can still be published after review. Denominations changed in the report are assertions, and they never alter Counted Cash, source expense funding, expected cash or variance.
 
 ## Editing, versions and access
 
@@ -64,6 +64,7 @@ After policy 2 or drawer evidence exists, retain the additive schema on rollback
 Run the following sequentially from the workspace root. The harness uses loopback, generated local fixtures and disposable PostgreSQL. It writes sanitized logs to .turbo.
 
 ```powershell
+node packages/shared/node_modules/typescript/bin/tsc -p packages/shared/tsconfig.json
 node apps/api/scripts/verify-dsr-local.cjs --build-web
 node apps/api/node_modules/typescript/bin/tsc -p apps/api/tsconfig.json
 node apps/api/scripts/verify-dsr-local.cjs --browser --regression
@@ -71,4 +72,4 @@ node apps/api/scripts/verify-dsr-local.cjs --browser --regression
 
 The browser check serves the production Webpack build through next start and imports the compiled Express app. Windows defaults to installed Edge. Set DSR_BROWSER_CHANNEL to use another local browser. For offline Webpack verification, DSR_INTER_FONT can point at a cached Inter Latin variable font file.
 
-The [prior handoff](supervisor-dsr-followup-evidence/README.md) records validation for the earlier policy.
+The [policy 2 handoff](supervisor-dsr-policy-evidence/README.md) includes the tested commits, screenshots and exports. The [prior handoff](supervisor-dsr-followup-evidence/README.md) records validation for the earlier policy.

@@ -47,3 +47,5 @@ node apps/api/scripts/verify-dsr-local.cjs --browser --regression
 The second command uses the production Webpack build via `next start`. Windows defaults to installed Edge. Set `DSR_BROWSER_CHANNEL` to override the browser channel. Browser captures use the synthetic fixture and save into `supervisor-dsr-followup-evidence`.
 
 For an offline build check, `DSR_INTER_FONT` can point to a cached Inter Latin variable `.woff2` file. The harness copies the font outside `.next` and supplies that local asset to Next's font loader while running the same production Webpack build.
+
+The [follow-up verification record](supervisor-dsr-followup-evidence/README.md) contains the tested commits, results, browser captures, and PDFs.

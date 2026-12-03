@@ -1,21 +1,27 @@
 import { Prisma, type DsrReportEvent } from '@prisma/client';
 import { z } from 'zod';
 import {
-  DSR_DENOMINATIONS, ROLES, type DsrBaseline, type DsrCorrection, type DsrDetail,
-  type DsrField, type DsrForm, type JwtPayload,
+  DSR_DENOMINATIONS, DSR_SECTIONS, ROLES, compareDsrEvidence, type DsrBaseline, type DsrCorrection, type DsrDetail,
+  type DsrField, type DsrForm, type DsrRowChange, type JwtPayload,
 } from '@potato-corner/shared';
 import { prisma } from '../../lib/prisma.js';
 import { getAccessibleBranchIds } from '../../lib/branch-access.js';
 import { manilaDateKey } from '../../lib/manila-time.js';
 import { ReportError } from '../reports/reports.types.js';
-import { listDsrDates, readDsrSource } from './dsr-source.js';
+import { dsrWindow, listDsrDates, readDsrSource } from './dsr-source.js';
+import { randomUUID } from 'node:crypto';
 
 const reason = z.string().trim().min(1, 'A correction reason is required.').max(500);
 const sequence = z.number().int().positive();
+const label = (length: number) => z.string().trim().min(1).max(length).refine((value) => !/\p{Cc}/u.test(value));
 export const dsrAction = z.discriminatedUnion('action', [
   z.object({ action: z.literal('open') }),
   z.object({ action: z.literal('correct'), sequence, reason, fields: z.record(z.string().max(200), z.string().trim().min(1).max(120)).refine((fields) => Object.keys(fields).length > 0 && Object.keys(fields).length <= 20) }),
   z.object({ action: z.literal('revert'), sequence, reason, field: z.string().max(200) }),
+  z.object({ action: z.literal('exclude'), sequence, reason, rowId: z.string().min(1).max(200) }),
+  z.object({ action: z.literal('restore'), sequence, reason, rowId: z.string().min(1).max(200) }),
+  z.object({ action: z.literal('manual'), sequence, reason, section: z.enum(DSR_SECTIONS),
+    name: label(100), unit: label(20), quantity: z.string().regex(/^\d{1,7}(\.\d{1,3})?$/) }),
   z.object({ action: z.literal('check'), sequence }),
   z.object({ action: z.literal('accept'), sequence }),
   z.object({ action: z.literal('finalize'), sequence }),
@@ -24,9 +30,11 @@ export const dsrAction = z.discriminatedUnion('action', [
 
 type Action = z.infer<typeof dsrAction>;
 type Change = Pick<DsrCorrection, 'field' | 'label' | 'original' | 'previous' | 'value' | 'reason' | 'reverted'>;
-type Finalization = { form: DsrForm; corrections: DsrCorrection[]; baselineSequence: number };
+type RowChange = Pick<DsrRowChange, 'action' | 'row' | 'quantity' | 'reason' | 'before' | 'after'>;
+type Finalization = { form: DsrForm; corrections: DsrCorrection[]; baselineSequence: number; rowChanges?: DsrRowChange[] };
 
-async function authorizeBranch(tx: Prisma.TransactionClient, actor: JwtPayload, branchId: string) {
+async function authorizeBranch(tx: Prisma.TransactionClient, actor: JwtPayload, branchId: string, finalizedOnly = false) {
+  if (finalizedOnly && actor.role === ROLES.SUPER_ADMIN) return;
   if (actor.role === ROLES.SUPERVISOR) {
     const branches = await getAccessibleBranchIds(actor, tx);
     if (branches.includes(branchId)) return;
@@ -49,6 +57,9 @@ function reduceReport(events: DsrReportEvent[]) {
   let sourceReview: DsrBaseline | null = null;
   const corrections: DsrCorrection[] = [];
   const active = new Map<string, DsrCorrection>();
+  const rowChanges: DsrRowChange[] = [];
+  const manual = new Map<string, RowChange>();
+  const excluded = new Set<string>();
   const finals = new Map<number, Finalization>();
   for (const event of events) {
     switch (event.kind) {
@@ -67,17 +78,57 @@ function reduceReport(events: DsrReportEvent[]) {
           else active.set(entry.field, entry);
         }
         break;
+      case 'row-change': {
+        const change = event.payload as unknown as RowChange;
+        rowChanges.push({ ...change, actorId: event.actorId, actorName: event.actorName,
+          createdAt: event.createdAt.toISOString(), version: event.version, sequence: event.sequence });
+        if (change.action === 'manual') manual.set(change.row.id, change);
+        if (change.action === 'exclude') excluded.add(change.row.id);
+        if (change.action === 'restore') excluded.delete(change.row.id);
+        break;
+      }
       case 'finalized':
         finals.set(event.version, event.payload as unknown as Finalization);
         break;
     }
   }
-  return { last, baselineEvent, baseline: baselineEvent.payload as unknown as DsrBaseline, sourceReview, corrections, active, finals };
+  return { last, baselineEvent, baseline: baselineEvent.payload as unknown as DsrBaseline, sourceReview, corrections, active, finals, rowChanges, manual, excluded };
 }
 
 function draftForm(state: ReturnType<typeof reduceReport>, preparedBy: string): DsrForm {
   const values = Object.fromEntries(Object.entries(state.baseline.fields).map(([key, field]) => [key, state.active.get(key)?.value ?? field.value]));
-  values.totalSales = ['cash', 'gcash', 'maya', 'other'].reduce((total, method) => total.plus(values[method] ?? 0), new Prisma.Decimal(0)).toFixed(2);
+  const rows = [...state.baseline.rows, ...[...state.manual.values()].map((change) => change.row)];
+  const included = rows.filter((row) => !state.excluded.has(row.id));
+  const excludedRows = rows.filter((row) => state.excluded.has(row.id));
+  for (const id of state.excluded) {
+    if (excludedRows.some((row) => row.id === id)) continue;
+    const remembered = state.rowChanges.filter((change) => change.row.id === id).at(-1)?.row;
+    if (remembered) excludedRows.push({ ...remembered, detail: 'Source removed' });
+  }
+  for (const [id, change] of state.manual) values[`${id}.usage`] = change.quantity ?? null;
+  const money = (parts: (string | null | undefined)[]) => parts.reduce<Prisma.Decimal>((total, part) => total.plus(part ?? 0), new Prisma.Decimal(0)).toFixed(2);
+  const tenders = ['cash', 'gcash', 'maya', 'other'] as const;
+  values.totalSales = money(tenders.map((method) => values[method]));
+  const recordedTotals: Record<string, string | null> = {
+    totalSales: money(tenders.map((method) => state.baseline.fields[method]?.value)),
+    storeExpenses: state.baseline.fields.storeExpenses?.value ?? null,
+  };
+  if (state.baseline.evidence) {
+    const rowAmounts = (kind: 'expense' | 'sale' | 'supply', recorded: boolean) =>
+      money((recorded ? state.baseline.rows : included).filter((row) => row.kind === kind)
+        .map((row) => recorded ? state.baseline.fields[`${row.id}.amount`]?.value : values[`${row.id}.amount`]));
+    values.storeExpenses = rowAmounts('expense', false);
+    values.productGross = rowAmounts('sale', false);
+    values.supplyCollections = rowAmounts('supply', false);
+    values.totalCollected = money([values.totalSales, values.supplyCollections]);
+    recordedTotals.productGross = rowAmounts('sale', true);
+    recordedTotals.supplyCollections = money(tenders.map((method) => state.baseline.fields[`supplies.${method}`]?.value));
+    recordedTotals.totalCollected = money([recordedTotals.totalSales, recordedTotals.supplyCollections]);
+    for (const method of tenders) {
+      values[`supplies.${method}`] = money(included.filter((row) => row.kind === 'supply' && row.tender === method)
+        .map((row) => values[`${row.id}.amount`]));
+    }
+  }
   let cash: Prisma.Decimal | null = values['cash.coins'] == null ? null : new Prisma.Decimal(values['cash.coins']);
   for (const denomination of DSR_DENOMINATIONS) {
     const count = values[`cash.${denomination}`];
@@ -86,16 +137,22 @@ function draftForm(state: ReturnType<typeof reduceReport>, preparedBy: string): 
     cash = cash === null || amount === null ? null : cash.plus(amount);
   }
   values.cashOnHand = cash?.toFixed(2) ?? null;
-  return { baseline: state.baseline, values, correctedFields: [...state.active.keys()].filter((field) => Object.hasOwn(values, field)), preparedBy, version: state.last.version, finalizedAt: null };
+  const recordedDrawer = [state.baseline.fields['cash.coins']?.value, ...DSR_DENOMINATIONS.map((denomination) => {
+    const count = state.baseline.fields[`cash.${denomination}`]?.value;
+    return count == null ? null : new Prisma.Decimal(count).times(denomination).toFixed(2);
+  })];
+  recordedTotals.cashOnHand = recordedDrawer.some((value) => value == null) ? null : money(recordedDrawer);
+  return { baseline: state.baseline, values, rows: included, excludedRows, recordedTotals,
+    correctedFields: [...state.active.keys()].filter((field) => Object.hasOwn(values, field)), preparedBy, version: state.last.version, finalizedAt: null };
 }
 
-function blockersFor(state: ReturnType<typeof reduceReport>, form: DsrForm) {
+function blockersFor(state: ReturnType<typeof reduceReport>) {
   const blockers = [...state.baseline.blockers];
   if (state.sourceReview) blockers.push('Review and accept the detected source changes before finalizing.');
-  const missing = Object.entries(state.baseline.fields).filter(([field, entry]) => entry.required && form.values[field] == null);
+  const missing = Object.entries(state.baseline.fields).filter(([, entry]) => entry.required && entry.value == null);
   const nonCash = missing.filter(([field]) => !field.startsWith('cash.'));
-  if (missing.length > nonCash.length) blockers.push('Enter all counted denominations and the centavo subtotal. Enter zero for an absent denomination.');
-  for (const [, entry] of nonCash) blockers.push(`A verified value is required for ${entry.label}.`);
+  if (missing.length > nonCash.length && !blockers.some((message) => message.includes('drawer count'))) blockers.push('A recorded closing count is required.');
+  for (const [, entry] of nonCash) blockers.push(`Source evidence is required for ${entry.label}.`);
   for (const [field, correction] of state.active) {
     if (!Object.hasOwn(state.baseline.fields, field)) blockers.push(`Revert the correction for ${correction.label}, which is absent from the accepted source.`);
   }
@@ -108,11 +165,12 @@ function detail(events: DsrReportEvent[]): DsrDetail {
   const starter = [...events].reverse().find((event) => event.kind === 'revision') ?? events[0];
   const form = finalized?.form ?? draftForm(state, starter?.actorName ?? state.last.actorName);
   return {
-    form, sequence: state.last.sequence, blockers: finalized ? [] : blockersFor(state, form), corrections: state.corrections,
-    sourceReview: state.sourceReview,
+    form, sequence: state.last.sequence, blockers: finalized ? [] : blockersFor(state), corrections: state.corrections,
+    sourceReview: state.sourceReview, rowChanges: state.rowChanges,
     versions: [...state.finals.values()].reverse().flatMap(({ form }) => form.finalizedAt ? [{ version: form.version, finalizedAt: form.finalizedAt }] : []),
   };
 }
+
 
 function normalizeCorrection(field: string, metadata: DsrField, value: string): string {
   const invalid = () => new ReportError('INVALID_DSR_VALUE', `Enter a valid ${metadata.edit} for ${metadata.label}.`, 422);
@@ -155,14 +213,49 @@ async function serializable<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>)
 }
 
 export const dsrService = {
-  list(branchId: string, actor: JwtPayload, before: string | undefined) {
+  list(branchId: string, actor: JwtPayload, before?: string, on?: string) {
     const today = manilaDateKey(new Date());
+    const tomorrow = manilaDateKey(dsrWindow(today).lt);
     return prisma.$transaction(async (tx) => {
       await authorizeBranch(tx, actor, branchId);
-      const rows = await listDsrDates(tx, branchId, before && before < today ? before : today, 31);
+      const rows = await listDsrDates(tx, branchId, today, before && before < tomorrow ? before : tomorrow, 31, on);
       const dates = rows.slice(0, 30);
       return { dates, nextBefore: rows.length > 30 ? dates.at(-1)?.businessDate ?? null : null };
     }, { isolationLevel: 'RepeatableRead' });
+  },
+
+  sourceStatus(branchId: string, businessDate: string, actor: JwtPayload) {
+    return prisma.$transaction(async (tx) => {
+      await authorizeBranch(tx, actor, branchId);
+      const report = await readReport(tx, branchId, businessDate);
+      if (!report) throw new ReportError('DSR_NOT_FOUND', 'Open the report first.', 404);
+      const state = reduceReport(report.events);
+      const current = await readDsrSource(tx, branchId, businessDate);
+      return compareDsrEvidence(state.baseline, current);
+    }, { isolationLevel: 'RepeatableRead', timeout: 20_000 });
+  },
+
+  published(branchId: string, actor: JwtPayload, filter: { before?: string; on?: string; version?: number }) {
+    return prisma.$transaction(async (tx) => {
+      await authorizeBranch(tx, actor, branchId, true);
+      const dates = await tx.dsrReport.findMany({ where: {
+        branchId,
+        businessDate: { ...(filter.before ? { lt: keyFor(branchId, filter.before).businessDate } : {}),
+          ...(filter.on ? { equals: keyFor(branchId, filter.on).businessDate } : {}) },
+        events: { some: { kind: 'finalized', version: filter.version } },
+      }, orderBy: { businessDate: 'desc' }, take: 31, select: { businessDate: true,
+        events: { where: { kind: 'finalized' }, orderBy: { version: 'desc' }, select: { version: true, createdAt: true } },
+      } });
+      const page = dates.slice(0, 30).map((date) => ({ businessDate: date.businessDate.toISOString().slice(0, 10),
+        versions: date.events.map(({ version, createdAt }) => ({ version, finalizedAt: createdAt.toISOString() })) }));
+      return { dates: page, nextBefore: dates.length > 30 ? page.at(-1)?.businessDate ?? null : null };
+    }, { isolationLevel: 'RepeatableRead' });
+  },
+
+  publishedBranches(actor: JwtPayload) {
+    if (actor.role !== ROLES.SUPER_ADMIN) throw new ReportError('BRANCH_ACCESS_DENIED', 'Admin access is required.', 403);
+    return prisma.branchRecord.findMany({ where: { dsrReports: { some: { events: { some: { kind: 'finalized' } } } } },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true, code: true } });
   },
 
   async mutate(branchId: string, businessDate: string, actor: JwtPayload, action: Action): Promise<DsrDetail> {
@@ -175,9 +268,7 @@ export const dsrService = {
       const author = { actorId: actor.user_id, actorName };
       if (action.action === 'open') {
         const baseline = await readDsrSource(tx, branchId, businessDate);
-        if (baseline.blockers.some((message) => message.startsWith('The date') || message.startsWith('The Manila'))) {
-          throw new ReportError('DSR_DATE_NOT_CLOSED', 'Only a completed past date with closed shifts can start a report.', 409);
-        }
+        if (!baseline.hasActivity) throw new ReportError('DSR_NO_ACTIVITY', 'There is no supported source activity on this Manila date.', 409);
         const created = await tx.dsrReport.create({ data: { ...keyFor(branchId, businessDate), events: { create: {
           ...author, kind: 'baseline', sequence: 1, version: 1, payload: baseline as unknown as Prisma.InputJsonValue,
         } } }, include: { events: true } });
@@ -186,7 +277,10 @@ export const dsrService = {
       if (!report) throw new ReportError('DSR_NOT_FOUND', 'Open the report before making changes.', 404);
       const state = reduceReport(report.events);
       const { last } = state;
-      if (action.action === 'finalize' && last.kind === 'finalized' && action.sequence === last.sequence - 1) return detail(report.events);
+      if (action.action === 'finalize') {
+        const replayIndex = report.events.findIndex((event) => event.kind === 'finalized' && event.sequence === action.sequence + 1);
+        if (replayIndex >= 0) return detail(report.events.slice(0, replayIndex + 1));
+      }
       if (action.sequence !== last.sequence) throw new ReportError('DSR_UPDATE_CONFLICT', 'Another change was saved. Reload and review the new report.', 409);
       let version = last.version;
       const append = async (kind: string, payload: unknown, createdAt?: Date) => {
@@ -204,6 +298,21 @@ export const dsrService = {
         const changes = getChanges(action, state);
         return changes.length ? append('correction', changes) : detail(report.events);
       }
+      if (action.action === 'manual') {
+        const change: RowChange = { action: 'manual', before: 'absent', after: 'included', reason: action.reason, quantity: action.quantity,
+          row: { id: `manual.${randomUUID()}`, section: action.section, name: action.name, unit: action.unit, kind: 'manual', detail: 'Report-only' } };
+        return append('row-change', change);
+      }
+      if (action.action === 'exclude' || action.action === 'restore') {
+        const row = state.baseline.rows.find((item) => item.id === action.rowId) ?? state.manual.get(action.rowId)?.row
+          ?? (action.action === 'restore' && state.excluded.has(action.rowId)
+            ? state.rowChanges.filter((change) => change.row.id === action.rowId).at(-1)?.row : undefined);
+        if (!row) throw new ReportError('DSR_ROW_MISSING', 'The report row is no longer available.', 409);
+        if (state.excluded.has(row.id) === (action.action === 'exclude')) return detail(report.events);
+        const change: RowChange = { action: action.action, reason: action.reason, row,
+          before: action.action === 'exclude' ? 'included' : 'excluded', after: action.action === 'exclude' ? 'excluded' : 'included' };
+        return append('row-change', change);
+      }
       const current = await readDsrSource(tx, branchId, businessDate);
       if (action.action === 'accept' && state.sourceReview?.fingerprint === current.fingerprint) {
         return append('source-accepted', state.sourceReview);
@@ -211,17 +320,18 @@ export const dsrService = {
       if (current.fingerprint !== (state.sourceReview ?? state.baseline).fingerprint) return append('source-change', current);
       if (action.action !== 'finalize' || state.sourceReview) return detail(report.events);
       const form = draftForm(state, actorName);
-      const blockers = blockersFor(state, form);
+      const blockers = blockersFor(state);
+      if (!current.hasActivity) blockers.unshift('This Manila date has no supported source activity.');
       if (blockers[0]) throw new ReportError('DSR_INCOMPLETE', blockers[0], 409);
       const finalizedAt = new Date();
       form.finalizedAt = finalizedAt.toISOString();
-      return append('finalized', { form, corrections: state.corrections, baselineSequence: state.baselineEvent.sequence }, finalizedAt);
+      return append('finalized', { form, corrections: state.corrections, baselineSequence: state.baselineEvent.sequence, rowChanges: state.rowChanges }, finalizedAt);
     });
   },
 
   version(branchId: string, businessDate: string, version: number, actor: JwtPayload): Promise<DsrForm> {
     return prisma.$transaction(async (tx) => {
-      await authorizeBranch(tx, actor, branchId);
+      await authorizeBranch(tx, actor, branchId, true);
       const event = await tx.dsrReportEvent.findFirst({ where: { version, kind: 'finalized', report: keyFor(branchId, businessDate) }, select: { payload: true } });
       if (!event) throw new ReportError('DSR_VERSION_NOT_FOUND', 'This finalized version does not exist.', 404);
       return (event.payload as unknown as Finalization).form;

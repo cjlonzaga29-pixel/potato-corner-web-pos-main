@@ -14,10 +14,10 @@ export function ReportsSectionTabs({ basePath }: { basePath: '/supervisor/report
   const payrollHref = `${basePath}/payroll`;
   const onPayroll = pathname === payrollHref || pathname?.startsWith(`${payrollHref}/`);
   const dsrHref = `${basePath}/dsr`;
-  const onDsr = basePath === '/supervisor/reports' && pathname === dsrHref;
+  const onDsr = pathname === dsrHref;
   const items = [
     { href: basePath, label: 'Sales & operations', active: !onPayroll && !onDsr },
-    ...(basePath === '/supervisor/reports' ? [{ href: dsrHref, label: 'DSR', active: onDsr }] : []),
+    { href: dsrHref, label: basePath === '/admin/reports' ? 'Daily Sales Report' : 'DSR', active: onDsr },
     { href: payrollHref, label: 'Payroll', active: Boolean(onPayroll) },
   ];
   return (

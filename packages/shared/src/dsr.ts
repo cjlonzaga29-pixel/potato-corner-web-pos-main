@@ -37,10 +37,36 @@ export interface DsrField {
 
 export interface DsrRow {
   id: string;
-  section: DsrSection;
+  section: DsrSection | 'EXPENSES' | 'UNMAPPED';
   name: string;
   unit: string;
   detail?: string;
+  kind?: 'sale' | 'stock' | 'supply' | 'expense' | 'manual';
+  tender?: 'cash' | 'gcash' | 'maya' | 'other';
+}
+
+export interface DsrEvidence {
+  id: string;
+  label: string;
+  source: string;
+  at: string;
+  actor?: { id: string; name: string | null };
+  fingerprint: string;
+  facts?: Record<string, string | null>;
+}
+
+export interface DsrRowChange {
+  action: 'manual' | 'exclude' | 'restore';
+  row: DsrRow;
+  quantity?: string;
+  before: 'absent' | 'included' | 'excluded';
+  after: 'included' | 'excluded';
+  reason: string;
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+  version: number;
+  sequence: number;
 }
 
 export interface DsrBaseline {
@@ -55,6 +81,8 @@ export interface DsrBaseline {
   fields: Record<string, DsrField>;
   notes: string[];
   blockers: string[];
+  evidence?: DsrEvidence[];
+  hasActivity?: boolean;
 }
 
 export interface DsrCorrection {
@@ -79,6 +107,9 @@ export interface DsrForm {
   preparedBy: string;
   version: number;
   finalizedAt: string | null;
+  rows?: DsrRow[];
+  excludedRows?: DsrRow[];
+  recordedTotals?: Record<string, string | null>;
 }
 
 export interface DsrDetail {
@@ -87,16 +118,54 @@ export interface DsrDetail {
   blockers: string[];
   corrections: DsrCorrection[];
   sourceReview: DsrBaseline | null;
+  rowChanges?: DsrRowChange[];
   versions: { version: number; finalizedAt: string }[];
 }
 
 export interface DsrDate {
   businessDate: string;
-  status: 'Not started' | 'Draft' | 'Finalized';
+  status: 'In Progress' | 'Needs Review' | 'No Activity' | 'Finalized';
   version: number | null;
-  closed: boolean;
+  hasActivity: boolean;
+}
+
+export interface DsrSourceStatus {
+  changed: boolean;
+  checkedAt: string;
+  changes: { added: DsrEvidence[]; removed: DsrEvidence[]; edited: DsrEvidence[] };
 }
 
 export function dsrDisplay(value: string | null | undefined): string {
   return value ?? 'Unavailable';
+}
+
+export function compareDsrEvidence(before: DsrBaseline, after: DsrBaseline): DsrSourceStatus {
+  const key = (item: DsrEvidence) => `${item.source}.${item.id}`;
+  const previous = new Map((before.evidence ?? []).map((item) => [key(item), item]));
+  const latest = new Map((after.evidence ?? []).map((item) => [key(item), item]));
+  return { changed: after.fingerprint !== before.fingerprint, checkedAt: after.generatedAt, changes: {
+    added: [...latest].filter(([id]) => !previous.has(id)).map(([, item]) => item),
+    removed: [...previous].filter(([id]) => !latest.has(id)).map(([, item]) => item),
+    edited: [...latest].filter(([id, item]) => previous.has(id) && previous.get(id)?.fingerprint !== item.fingerprint).map(([, item]) => item),
+  } };
+}
+
+export function dsrRowDetail(row: DsrRow, values: DsrForm['values'], corrected: readonly string[]): string | undefined {
+  if (row.kind === 'supply') {
+    const price = values[`${row.id}.price`];
+    const amount = values[`${row.id}.amount`];
+    return [row.detail, price == null ? undefined : `PHP ${price} / unit`, `Collected PHP ${dsrDisplay(amount)}${corrected.includes(`${row.id}.amount`) ? '*' : ''}`].filter(Boolean).join(' · ');
+  }
+  return row.detail;
+}
+
+export function dsrComparison(form: DsrForm) {
+  const labels = [['totalSales', 'Total Sales'], ['productGross', 'Gross product lines'],
+    ['supplyCollections', 'Paid supplies'], ['totalCollected', 'Total collections'],
+    ['storeExpenses', 'Store Expenses'], ['cashOnHand', 'Cash On Hand']] as const;
+  return labels.flatMap(([key, label]) => {
+    const recorded = form.recordedTotals?.[key];
+    const reported = form.values[key];
+    return recorded !== undefined && recorded !== reported ? [{ key, label, recorded, reported }] : [];
+  });
 }

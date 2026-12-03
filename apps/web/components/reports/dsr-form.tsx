@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, dsrDisplay, type DsrForm, type DsrSection } from '@potato-corner/shared';
+import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, dsrComparison, dsrDisplay, dsrRowDetail, type DsrForm, type DsrRow } from '@potato-corner/shared';
 
 const cell = 'border border-[#a1aca2] px-1.5 py-1 align-middle';
 const band = `${cell} bg-[#e7eee7] text-center font-semibold tracking-wide`;
@@ -7,6 +7,7 @@ const table = 'w-full table-fixed border-collapse text-[11px] leading-snug';
 
 export function DsrPaperForm({ form }: { form: DsrForm }) {
   const { baseline, values } = form;
+  const publishedRows = form.rows ?? baseline.rows;
   const corrected = new Set(form.correctedFields);
   function value(key: string) {
     const unavailable = values[key] == null;
@@ -18,7 +19,7 @@ export function DsrPaperForm({ form }: { form: DsrForm }) {
     );
   }
 
-  function stockTable(sections: readonly DsrSection[], lower = false) {
+  function stockTable(sections: readonly DsrRow['section'][], lower = false) {
     const columns: readonly (typeof DSR_COLUMNS)[number][] = lower ? DSR_COLUMNS.slice(0, 8) : DSR_COLUMNS;
     const width = columns.reduce<number>((total, column) => total + column.width, 0);
     return (
@@ -26,14 +27,14 @@ export function DsrPaperForm({ form }: { form: DsrForm }) {
         <colgroup>{columns.map((column) => <col key={column.key} style={{ width: `${column.width / width * 100}%` }} />)}</colgroup>
         <thead><tr>{columns.map((column) => <th scope="col" className={`${cell} bg-[#f3f6f2]`} key={column.key}>{column.label}</th>)}</tr></thead>
         {sections.map((section) => {
-          const rows = baseline.rows.filter((row) => row.section === section);
+          const rows = publishedRows.filter((row) => row.section === section);
           return (
             <tbody key={section}>
               <tr><th scope="rowgroup" className={band} colSpan={columns.length}>{section}</th></tr>
               {rows.map((row) => (
                 <tr key={row.id}>
                   <th scope="row" className={`${cell} break-words text-left font-normal`}>
-                    {row.name}{row.detail && <span className="ml-1 text-[#526359]">({row.detail})</span>}
+                    {row.name}{dsrRowDetail(row, values, form.correctedFields) && <span className="ml-1 text-[#526359]">({dsrRowDetail(row, values, form.correctedFields)})</span>}
                   </th>
                   <td className={`${cell} break-words text-center`}>{row.unit}</td>
                   {columns.slice(2).map(({ key }) => (
@@ -49,9 +50,9 @@ export function DsrPaperForm({ form }: { form: DsrForm }) {
     );
   }
 
-  function summaryRow(label: string, amount: ReactNode, prominent = false) {
+  function summaryRow(label: string, amount: ReactNode, prominent = false, key = label) {
     return (
-      <tr key={label} className={prominent ? 'bg-[#f3f6f2] font-bold' : undefined}>
+      <tr key={key} className={prominent ? 'bg-[#f3f6f2] font-bold' : undefined}>
         <th scope="row" className={`${cell} w-3/5 text-left font-medium`}>{label}</th>
         <td className={`${cell} w-2/5 break-words text-right`}>{amount}</td>
       </tr>
@@ -86,9 +87,14 @@ export function DsrPaperForm({ form }: { form: DsrForm }) {
         {stockTable(DSR_SECTIONS.slice(0, 6))}
         <div className="my-3 grid grid-cols-[1fr_265px] items-start gap-4">
           <div className="space-y-1 text-[11px]">
-            <p className="font-semibold">Recorded sales and collections (PHP)</p>
+            <p className="font-semibold">Sales and collections (PHP)</p>
             <p>Cash {value('cash')} · Maya {value('maya')} · Other {value('other')}</p>
             <p>Discounts {value('discounts')} · Voids {value('voids')} · Refunds processed {value('refunds')}</p>
+            {values.supplyCollections != null && <p>Paid supplies {value('supplyCollections')} · Total collections {value('totalCollected')}</p>}
+            {values.supplyCollections != null && <p>Supply tender · Cash {value('supplies.cash')} · GCash {value('supplies.gcash')} · Maya {value('supplies.maya')} · Other {value('supplies.other')}</p>}
+            {dsrComparison(form).map(({ key, label, recorded, reported }) => (
+              <p key={key}>{label} · Recorded {dsrDisplay(recorded)} · Reported {dsrDisplay(reported)}</p>
+            ))}
             {baseline.notes.map((note) => <p key={note} className="text-[#526359]">{note}</p>)}
           </div>
           <table className={table} aria-label="Sales and expenses summary">
@@ -118,6 +124,13 @@ export function DsrPaperForm({ form }: { form: DsrForm }) {
             </tbody>
           </table>
         </div>
+        {publishedRows.some((row) => row.section === 'EXPENSES') && (
+          <table className={`${table} mt-3`} aria-label="Expense detail">
+            <thead><tr><th className={band} colSpan={2}>EXPENSE DETAIL</th></tr></thead>
+            <tbody>{publishedRows.filter((row) => row.section === 'EXPENSES').map((row) => summaryRow(row.name, value(`${row.id}.amount`), false, row.id))}</tbody>
+          </table>
+        )}
+        {publishedRows.some((row) => row.section === 'UNMAPPED') && <div className="mt-3">{stockTable(['UNMAPPED'])}</div>}
         <div className="mt-4 flex justify-between gap-4 text-xs">
           <p><span className="font-semibold">Prepared by</span> <span className="ml-1 border-b border-[#a1aca2] px-2">{form.preparedBy}</span></p>
           {corrected.size > 0 && <p className="text-[#526359]">* Corrected in this report</p>}

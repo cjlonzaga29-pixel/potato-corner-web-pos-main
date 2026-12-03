@@ -11,21 +11,26 @@ import type { DsrDate, DsrDetail, DsrForm } from '@potato-corner/shared';
 import { app } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
 import { pdfRenderPool } from '../../lib/reports/pdf-render-pool.js';
-import { generateStaffToken, generateSupervisorToken } from '../../test-utils/auth-tokens.js';
+import { generateStaffToken, generateSupervisorToken, generateSuperAdminToken } from '../../test-utils/auth-tokens.js';
 
 const url = process.env.DATABASE_URL ?? '';
 const disposable = url === process.env.TEST_DATABASE_URL && /@127\.0\.0\.1:\d+\/pos_test$/.test(url);
 const evidenceDir = process.env.DSR_EVIDENCE_DIR;
 const day = '2026-11-24';
+const inventoryDay = '2026-11-22';
+const suppliesDay = '2026-11-21';
+const expenseDay = '2026-11-20';
+const overnightDay = '2026-11-18';
 const at = (iso: string) => new Date(iso);
 
 function pdfText(bytes: Buffer) {
   // The DSR uses the PDF standard Helvetica font. React-pdf encodes its
   // WinAnsi glyphs in compressed TJ streams, including kerning offsets.
   const file = bytes.toString('latin1');
-  return [...file.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].map((stream) => {
+  return [...file.matchAll(/\/Length\s+(\d+)[^<>]*>>\s*stream\r?\n/g)].map((stream) => {
     try {
-      const drawing = inflateSync(Buffer.from(stream[1] ?? '', 'latin1')).toString('latin1');
+      const start = stream.index + stream[0].length;
+      const drawing = inflateSync(bytes.subarray(start, start + Number(stream[1]))).toString('latin1');
       return [...drawing.matchAll(/\[([^\]]+)\]\s*TJ/g)].map((line) =>
         [...(line[1] ?? '').matchAll(/<([0-9a-f]+)>/gi)].map((part) => Buffer.from(part[1] ?? '', 'hex').toString('latin1')).join(''),
       ).join(' ');
@@ -45,13 +50,19 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
   let supervisorId: string;
   let supervisorToken: string;
   let staffToken: string;
+  let adminToken: string;
+  let adminId: string;
+  let productId: string;
+  let stockRow: string;
+  let finalizedSequence: number;
   let expenseId: string;
-  let stockId: string;
+  let expenseTypeId: string;
   let report: DsrDetail;
   let initial: DsrForm;
   let firstFinal: DsrForm;
   const browserPassword = randomBytes(18).toString('hex');
   const supervisorEmail = `Sam-${suffix}@example.test`.toLowerCase();
+  const adminEmail = `Admin-${suffix}@example.test`.toLowerCase();
 
   async function call<T>(path: string, action?: object, token = supervisorToken) {
     const response = await fetch(`${base}/api/dsr/${path}`, {
@@ -72,20 +83,28 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     const makeBranch = (name: string) => prisma.branch.create({ data: { name, code: `${name}-${suffix}`, address: 'Test location', city: 'Manila' } });
     branchId = (await makeBranch('DSR Test')).id;
     otherBranchId = (await makeBranch('Unassigned')).id;
-    const makeUser = (role: 'staff' | 'supervisor', firstName: string) => prisma.user.create({ data: {
+    const makeUser = (role: 'staff' | 'supervisor' | 'super_admin', firstName: string) => prisma.user.create({ data: {
       role, firstName, lastName: 'Fixture', employmentType: 'regular', email: `${firstName}-${suffix}@example.test`.toLowerCase(),
       employeeId: role === 'staff' ? `STAFF-${suffix}` : null, mustChangePassword: false,
     } });
     staffId = (await makeUser('staff', 'Casey')).id;
     supervisorId = (await makeUser('supervisor', 'Sam')).id;
-    if (evidenceDir) await prisma.user.update({ where: { id: supervisorId }, data: { passwordHash: await hash(browserPassword, 12) } });
+    adminId = (await makeUser('super_admin', 'Admin')).id;
+    adminToken = generateSuperAdminToken({ userId: adminId });
+    if (evidenceDir) await prisma.user.updateMany({ where: { id: { in: [supervisorId, adminId] } }, data: { passwordHash: await hash(browserPassword, 12) } });
     await prisma.userBranchAssignment.createMany({ data: [staffId, supervisorId].map((userId) => ({ userId, branchId })) });
     supervisorToken = generateSupervisorToken([branchId, otherBranchId], { userId: supervisorId });
     staffToken = generateStaffToken(branchId, { userId: staffId });
     const shift = await prisma.shift.create({ data: {
-      branchId, cashierId: staffId, openedBy: staffId, closedBy: staffId, status: 'closed', openingCashAmount: 0,
+      branchId, cashierId: staffId, openedBy: staffId, closedBy: staffId, status: 'closed', openingCashAmount: 0, closingCashAmount: 1220.25,
       startedAt: at('2026-11-23T16:00:00.000Z'), closedAt: at('2026-11-24T13:00:00.000Z'),
     } });
+    await prisma.shiftCashDenomination.createMany({ data: [
+      { shiftId: shift.id, countType: 'closing', denomination: 1000, count: 1, totalValue: 1000 },
+      { shiftId: shift.id, countType: 'closing', denomination: 100, count: 2, totalValue: 200 },
+      { shiftId: shift.id, countType: 'closing', denomination: 20, count: 1, totalValue: 20 },
+      { shiftId: shift.id, countType: 'closing', denomination: 0.25, count: 1, totalValue: 0.25 },
+    ] });
     await prisma.shift.create({ data: {
       branchId, cashierId: staffId, openedBy: staffId, status: 'active', openingCashAmount: 0,
       startedAt: at('2026-11-24T16:00:00.000Z'),
@@ -94,11 +113,13 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
       branchId, employeeId: staffId, clockInGpsStatus: 'within_radius', clockInServerTime: shift.startedAt, clockOutServerTime: shift.closedAt,
     } });
     const product = await prisma.product.create({ data: { name: 'Flavored Fries', status: 'active' } });
+    productId = product.id;
     const variant = await prisma.productVariant.create({ data: { productId: product.id, name: 'Large', sizeLabel: 'Large', basePrice: 125 } });
     async function sale(method: 'cash' | 'gcash', amount: number, createdAt: string, status: 'completed' | 'voided' | 'refunded' = 'completed') {
       return prisma.transaction.create({ data: {
-        branchId, cashierId: staffId, shiftId: shift.id, status, transactionNumber: `DSR-${randomUUID()}`, inventoryDeductionStatus: 'completed',
+        branchId, cashierId: staffId, cashierNameSnapshot: 'Casey at checkout', shiftId: shift.id, status, transactionNumber: `DSR-${randomUUID()}`, inventoryDeductionStatus: 'completed',
         paymentMethod: method, totalAmount: amount, subtotal: amount + 5, discountAmount: 5, vatAmount: 0, createdAt: at(createdAt),
+        voidedAt: status === 'voided' ? at('2026-11-24T09:00:00.000Z') : null,
         refundedAt: status === 'refunded' ? at('2026-11-24T08:00:00.000Z') : null,
         items: { create: [{ productId: product.id, productVariantId: variant.id, productNameSnapshot: 'Flavored Fries', variantNameSnapshot: 'Large', unitPriceSnapshot: amount + 5, lineTotal: amount + 5, quantity: 1 }] },
       } });
@@ -112,14 +133,42 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     const unit = await prisma.unitOfMeasure.create({ data: { code: `kg-${suffix}`, name: 'Test kilograms', dimension: 'WEIGHT' } });
     const category = await prisma.inventoryCategory.create({ data: { name: 'Test raw materials', code: 'RAW_MATERIAL' } });
     const item = await prisma.inventoryItem.create({ data: { name: 'Fries Base', baseUnitId: unit.id, categoryId: category.id } });
-    stockId = item.id;
+    stockRow = `stock.${item.id}.${unit.id}`;
     await prisma.inventoryStock.create({ data: { branchId, inventoryItemId: item.id, quantityOnHand: 500, createdAt: at('2026-11-01') } });
     await prisma.inventoryStockMovement.createMany({ data: [
-      { branchId, inventoryItemId: item.id, unitId: unit.id, quantityChange: 5, quantityBefore: 12, quantityAfter: 17, movementType: 'RECEIVING', createdAt: at('2026-11-24T01:00:00.000Z') },
-      { branchId, inventoryItemId: item.id, unitId: unit.id, quantityChange: -2, quantityBefore: 17, quantityAfter: 15, movementType: 'SALE', createdAt: at('2026-11-24T02:00:00.000Z') },
-      { branchId, inventoryItemId: item.id, unitId: unit.id, quantityChange: 1, quantityBefore: 15, quantityAfter: 16, movementType: 'SALE_REVERSAL', createdAt: at('2026-11-24T03:00:00.000Z') },
+      { branchId, inventoryItemId: item.id, unitId: unit.id, quantityChange: 5, quantityBefore: 12, quantityAfter: 17, movementType: 'RECEIVING', createdAt: at('2026-11-22T01:00:00.000Z') },
+      { branchId, inventoryItemId: item.id, unitId: unit.id, quantityChange: -2, quantityBefore: 17, quantityAfter: 15, movementType: 'SALE', createdAt: at('2026-11-22T02:00:00.000Z') },
+      { branchId, inventoryItemId: item.id, unitId: unit.id, quantityChange: 1, quantityBefore: 15, quantityAfter: 16, movementType: 'SALE_REVERSAL', createdAt: at('2026-11-22T03:00:00.000Z') },
     ] });
-    expenseId = (await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'supplies', amount: 20, incurredAt: at('2026-11-23T16:00:00.000Z') } })).id;
+    const gram = await prisma.unitOfMeasure.create({ data: { code: `g-${suffix}`, name: 'Fixture grams', dimension: 'WEIGHT' } });
+    await prisma.inventoryStockMovement.create({ data: { branchId, inventoryItemId: item.id, unitId: gram.id,
+      quantityChange: 500, quantityBefore: 0, quantityAfter: 500, movementType: 'RECEIVING', createdAt: at(`${inventoryDay}T05:00:00Z`) } });
+    const expenseType = await prisma.expenseType.create({ data: { name: 'Original supplies type', normalizedName: 'original supplies type', createdById: supervisorId } });
+    expenseTypeId = expenseType.id;
+    expenseId = (await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'supplies', amount: 20,
+      expenseTypeId, expenseTypeName: expenseType.name, incurredAt: at('2026-11-23T16:00:00.000Z') } })).id;
+
+    await prisma.attendanceRecord.create({ data: { branchId, employeeId: staffId, clockInGpsStatus: 'within_radius',
+      clockInServerTime: at('2026-11-17T15:00:00Z'), clockOutServerTime: at('2026-11-17T17:00:00Z') } });
+    await prisma.expense.createMany({ data: Array.from({ length: 125 }, () => ({
+      branchId, createdBy: supervisorId, category: 'supplies' as const, amount: 1, incurredAt: at(`${expenseDay}T02:00:00Z`),
+    })) });
+    await prisma.expense.createMany({ data: Array.from({ length: 32 }, (_, index) => ({
+      branchId, createdBy: supervisorId, category: 'utilities' as const, amount: 1, incurredAt: new Date(Date.UTC(2026, 9, index + 1, 2)),
+    })) });
+    const supply = await prisma.extraSupply.create({ data: { name: 'Fixture Cup', normalizedName: 'fixture cup', inventoryItemId: item.id, issueUnitName: 'cup',
+      enteredQuantity: 1, enteredUnitId: unit.id, baseQuantity: 1, baseUnitId: unit.id, sellingPrice: 8, createdById: supervisorId } });
+    for (const kind of ['free', 'paid'] as const) {
+      await prisma.extraSupplyIssue.create({ data: {
+        referenceNumber: `SUP-${kind}-${suffix}`, branchId, cashierId: staffId, kind, createdAt: at(`${suppliesDay}T02:00:00Z`),
+        paymentMethod: kind === 'paid' ? 'gcash' : null, amountCollected: kind === 'paid' ? 8 : 0, lines: { create: [{
+          extraSupplyId: supply.id, supplyName: supply.name, supplyVersion: 1, issueUnitName: 'cup', quantity: 1, inventoryItemId: item.id,
+          inventoryItemName: item.name, baseUnitCode: unit.code, baseQuantityEach: 1, baseQuantityTotal: 1,
+          unitPrice: kind === 'paid' ? 8 : null, lineAmount: kind === 'paid' ? 8 : 0, costSource: 'unknown',
+          branchId, kind, paymentMethod: kind === 'paid' ? 'gcash' : null, cashierId: staffId, createdAt: at(`${suppliesDay}T02:00:00Z`),
+        }] },
+      } });
+    }
 
     server = app.listen(evidenceDir ? 4317 : 0, '127.0.0.1');
     await new Promise<void>((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
@@ -132,28 +181,98 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     await prisma.$disconnect();
   });
 
-  it('lists past closed dates only and enforces fresh supervisor assignments', async () => {
-    const result = await call<{ dates: DsrDate[] }>(branchId);
+  it('lists activity without closed shifts, de-duplicates dates, and enforces current assignments', async () => {
+    const result = await call<{ dates: DsrDate[]; nextBefore: string }>(branchId);
     expect(result.status, JSON.stringify(result.error)).toBe(200);
-    expect(result.data.dates).toEqual([{ businessDate: day, closed: true, status: 'Not started', version: null }]);
+    for (const businessDate of [day, expenseDay, inventoryDay, suppliesDay, overnightDay]) {
+      expect(result.data.dates.filter((entry) => entry.businessDate === businessDate)).toEqual([
+        { businessDate, hasActivity: true, status: 'Needs Review', version: null },
+      ]);
+    }
+    expect(result.data.dates).toHaveLength(30);
+    const older = await call<{ dates: DsrDate[] }>(`${branchId}?before=${result.data.nextBefore}`);
+    expect(older.data.dates.length).toBeGreaterThan(0);
+    expect(older.data.dates.every((entry) => entry.businessDate < result.data.nextBefore)).toBe(true);
+    expect((await call<{ dates: DsrDate[] }>(`${branchId}?on=2026-11-10`)).data.dates[0]?.status).toBe('No Activity');
+    expect((await call(`${branchId}/2026-11-10`, { action: 'open' })).error?.code).toBe('DSR_NO_ACTIVITY');
     expect((await call(otherBranchId)).status).toBe(403);
     expect((await call(branchId, undefined, staffToken)).status).toBe(403);
     expect((await call(`${otherBranchId}/${day}`, { action: 'open' })).status).toBe(403);
     expect((await call(`${otherBranchId}/${day}/versions/1`)).status).toBe(403);
-    expect((await call(`${branchId}/2026-11-25`, { action: 'open' })).error?.code).toBe('DSR_DATE_NOT_CLOSED');
+    expect((await call(`${branchId}/${day}`, { action: 'open' }, adminToken)).status).toBe(403);
   });
 
-  it('uses Manila boundaries, checkout prices and a single canonical ledger', async () => {
+  it('reads every source row and preserves overnight and supply accounting', async () => {
+    const expenses = await call<DsrDetail>(`${branchId}/${expenseDay}`, { action: 'open' });
+    expect(expenses.data.form.baseline.sources.records.expenses).toHaveLength(125);
+    expect(expenses.data.form.values.storeExpenses).toBe('125.00');
+    const expenseFinal = await call<DsrDetail>(`${branchId}/${expenseDay}`, { action: 'finalize', sequence: expenses.data.sequence });
+    expect(expenseFinal.status, JSON.stringify(expenseFinal.error)).toBe(200);
+    const pdf = await fetch(`${base}/api/dsr/${branchId}/${expenseDay}/versions/1/pdf`, { headers: { Authorization: `Bearer ${adminToken}` } });
+    expect(pdf.status, pdf.ok ? undefined : await pdf.text()).toBe(200);
+    const bytes = Buffer.from(await pdf.arrayBuffer());
+    if (evidenceDir) {
+      await mkdir(evidenceDir, { recursive: true });
+      await writeFile(path.join(evidenceDir, 'continuation-dsr.pdf'), bytes);
+    }
+    expect([...bytes.toString('latin1').matchAll(/\/Type\s*\/Page\b/g)].length).toBeGreaterThan(1);
+    expect(pdfText(bytes).match(/supplies 1\.00/g)).toHaveLength(125);
+    const variant = await prisma.productVariant.findFirstOrThrow({ where: { productId } });
+    const offline = await prisma.transaction.create({ data: {
+      branchId, cashierId: staffId, cashierNameSnapshot: 'Offline cashier snapshot', transactionNumber: `DSR-LATE-${suffix}`,
+      status: 'completed', inventoryDeductionStatus: 'completed', isOfflineTransaction: true,
+      paymentMethod: 'gcash', subtotal: 69, totalAmount: 69, vatAmount: 0, createdAt: at(`${expenseDay}T10:00:00Z`),
+      items: { create: [{ productId, productVariantId: variant.id, productNameSnapshot: 'Flavored Fries', variantNameSnapshot: 'Large',
+        unitPriceSnapshot: 69, lineTotal: 69, quantity: 1 }] },
+    } });
+    const lateStatus = await call<{ changed: boolean; changes: { added: { id: string; facts?: Record<string, string> }[] } }>(`${branchId}/${expenseDay}/source-status`);
+    expect(lateStatus.data.changed).toBe(true);
+    expect(lateStatus.data.changes.added.find((entry) => entry.id === offline.id)?.facts?.offline).toBe('true');
+    expect((await call<DsrForm>(`${branchId}/${expenseDay}/versions/1`, undefined, adminToken)).data.values.totalSales).toBe('0.00');
+    const supplies = await call<DsrDetail>(`${branchId}/${suppliesDay}`, { action: 'open' });
+    expect(supplies.data.form.values).toMatchObject({ totalSales: '0.00', supplyCollections: '8.00', 'supplies.gcash': '8.00', totalCollected: '8.00' });
+    expect(supplies.data.form.baseline.rows.filter((row) => row.kind === 'supply')).toHaveLength(2);
+    const overnight = await call<DsrDetail>(`${branchId}/${overnightDay}`, { action: 'open' });
+    const [crew] = overnight.data.form.baseline.crewIds;
+    expect(overnight.data.form.values[`crew.${crew}.in`]).toBe('2026-11-17 23:00');
+    expect(overnight.data.form.values[`crew.${crew}.out`]).toBe('01:00');
+  }, 120_000);
+
+  it('uses the Manila window and canonical ledger, and blocks unresolved evidence even with zero or excluded rows', async () => {
+    const inventoryPath = `${branchId}/${inventoryDay}`;
+    const inventory = await call<DsrDetail>(inventoryPath, { action: 'open' });
+    expect(inventory.data.form.rows?.filter((row) => row.kind === 'stock')).toHaveLength(2);
+    expect(inventory.data.form.values).toMatchObject({ [`${stockRow}.begin`]: null, [`${stockRow}.delivery`]: '5.000', [`${stockRow}.usage`]: '2.000' });
+    const edited = await call<DsrDetail>(inventoryPath, { action: 'correct', sequence: inventory.data.sequence, fields: {
+      [`${stockRow}.begin`]: '0', [`${stockRow}.pullout`]: '0', [`${stockRow}.total`]: '0', [`${stockRow}.ending`]: '0',
+    }, reason: 'Exercise missing source validation' });
+    const excluded = await call<DsrDetail>(inventoryPath, { action: 'exclude', sequence: edited.data.sequence, rowId: stockRow, reason: 'Exercise exclusion validation' });
+    expect(excluded.data.form.excludedRows?.[0]?.id).toBe(stockRow);
+    expect((await call(inventoryPath, { action: 'finalize', sequence: excluded.data.sequence })).error?.code).toBe('DSR_INCOMPLETE');
+    const uncounted = await call<DsrDetail>(`${branchId}/2026-11-25`, { action: 'open' });
+    expect(uncounted.data.blockers.join(' ')).toContain('recorded, reconciled closing drawer count');
+
     const result = await call<DsrDetail>(`${branchId}/${day}`, { action: 'open' });
     expect(result.status, JSON.stringify(result.error)).toBe(200);
     report = result.data;
     initial = report.form;
     expect(initial.baseline.sources).toMatchObject({ start: '2026-11-23T16:00:00.000Z', end: '2026-11-24T16:00:00.000Z' });
-    expect(initial.values).toMatchObject({ cash: '64.00', gcash: '75.00', maya: '0.00', totalSales: '139.00', discounts: '10.00', voids: '35.00', refunds: '75.00', storeExpenses: '20.00', cashOnHand: null });
-    expect(initial.values).toMatchObject({ [`stock.${stockId}.begin`]: null, [`stock.${stockId}.delivery`]: '5.000', [`stock.${stockId}.usage`]: '2.000' });
+    expect(initial.values).toMatchObject({ cash: '64.00', gcash: '75.00', maya: '0.00', totalSales: '139.00', discounts: '10.00', voids: '35.00', refunds: '75.00', storeExpenses: '20.00', cashOnHand: '1220.25' });
     expect(initial.baseline.rows.filter((row) => row.section === 'FLAVORED FRIES').map((row) => initial.values[`${row.id}.price`]).sort()).toEqual(['69.00', '80.00']);
-    expect((await call(`${branchId}/${day}`, { action: 'finalize', sequence: report.sequence })).error?.code).toBe('DSR_INCOMPLETE');
     expect((await call(`${branchId}/${day}/versions/1`)).status).toBe(404);
+  });
+
+  it('rejects a concurrent edit against a sequence already consumed by another edit', async () => {
+    const endpoint = `${branchId}/${suppliesDay}`;
+    const draft = (await call<DsrDetail>(endpoint, { action: 'open' })).data;
+    const row = draft.form.rows?.find((item) => item.kind === 'supply');
+    expect(row).toBeDefined();
+    const parallel = await Promise.all([
+      call(endpoint, { action: 'exclude', sequence: draft.sequence, rowId: row?.id, reason: 'Race exclusion' }),
+      call(endpoint, { action: 'manual', sequence: draft.sequence, section: 'OTHERS SUPPLIES', name: 'Race annotation', unit: 'pc', quantity: '1', reason: 'Race manual row' }),
+    ]);
+    expect(parallel.map((result) => result.status).sort()).toEqual([200, 409]);
+    expect((await call<DsrDetail>(endpoint, { action: 'open' })).data.rowChanges).toHaveLength(1);
   });
 
   it('requires reasons, preserves reversals and keeps operational rows intact', async () => {
@@ -169,27 +288,38 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(await prisma.transaction.findFirst({ where: { branchId, paymentMethod: 'gcash' }, select: { totalAmount: true } }).then((sale) => sale?.totalAmount.toFixed(2))).toBe('75.00');
   });
 
-  it('records source drift and finalizes exactly one immutable snapshot under concurrent requests', async () => {
-    await update({ action: 'correct', fields: {
-      'cash.1000': '1', 'cash.500': '0', 'cash.200': '0', 'cash.100': '2', 'cash.50': '0',
-      'cash.20': '1', 'cash.10': '0', 'cash.5': '0', 'cash.1': '0', 'cash.coins': '0.25',
-      [`stock.${stockId}.begin`]: '12', [`stock.${stockId}.pullout`]: '0', [`stock.${stockId}.total`]: '17', [`stock.${stockId}.ending`]: '16',
-    }, reason: 'Verified against synthetic counts and the paper stock worksheet' });
-    expect(report.blockers).toEqual([]);
-    expect(report.form.values.cashOnHand).toBe('1220.25');
+  it('audits row edits and preserves conflicts through source acceptance and concurrent finalization', async () => {
+    const rowId = `expense.${expenseId}`;
+    await update({ action: 'exclude', rowId, reason: 'Expense classification under review' });
+    expect(report.form.values.storeExpenses).toBe('0.00');
+    expect(report.form.recordedTotals?.storeExpenses).toBe('20.00');
+    expect(await prisma.expense.findUnique({ where: { id: expenseId }, select: { amount: true } }).then((item) => item?.amount.toFixed(2))).toBe('20.00');
+    await update({ action: 'restore', rowId, reason: 'Expense verified' });
+    await update({ action: 'manual', name: 'Paper count note', section: 'OTHERS SUPPLIES', unit: 'pc', quantity: '1', reason: 'Synthetic reconciliation detail' });
+    expect(report.form.rows?.some((row) => row.name === 'Paper count note')).toBe(true);
+    expect(report.rowChanges?.map((entry) => entry.action)).toEqual(['exclude', 'restore', 'manual']);
+    await update({ action: 'correct', fields: { [`${rowId}.amount`]: '22' }, reason: 'Verified report amount' });
     await prisma.expense.update({ where: { id: expenseId }, data: { amount: 23 } });
+    const late = await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'supplies', amount: 3, incurredAt: at(`${day}T11:00:00Z`) } });
+    const live = await call<{ changed: boolean; changes: { added: { id: string }[]; edited: { id: string }[] } }>(`${branchId}/${day}/source-status`);
+    expect(live.data.changed).toBe(true);
+    expect(live.data.changes.added.some((entry) => entry.id === late.id)).toBe(true);
+    expect(live.data.changes.edited.some((entry) => entry.id === expenseId)).toBe(true);
     await update({ action: 'finalize' });
     expect(report.form.finalizedAt).toBeNull();
-    expect(report.form.values.storeExpenses).toBe('20.00');
-    expect(report.sourceReview?.fields.storeExpenses?.value).toBe('23.00');
+    expect(report.form.values.storeExpenses).toBe('22.00');
+    expect(report.sourceReview?.fields.storeExpenses?.value).toBe('26.00');
     await update({ action: 'accept' });
-    expect(report.form.values.storeExpenses).toBe('23.00');
-    expect(report.form.values.cashOnHand).toBe('1220.25');
+    expect(report.form.values.storeExpenses).toBe('25.00');
+    expect(report.form.recordedTotals?.storeExpenses).toBe('26.00');
+    expect(report.form.rows?.some((row) => row.id === `expense.${late.id}`)).toBe(true);
+    expect(report.blockers).toEqual([]);
     const firstSequence = report.sequence;
+    finalizedSequence = firstSequence;
     const retries = await Promise.all([update({ action: 'finalize' }), call<DsrDetail>(`${branchId}/${day}`, { action: 'finalize', sequence: firstSequence })]);
     firstFinal = retries[0].form;
     expect(retries[1].data.form).toEqual(firstFinal);
-    const saved = await prisma.dsrReport.findFirstOrThrow({ where: { branchId }, include: { events: true } });
+    const saved = await prisma.dsrReport.findFirstOrThrow({ where: { branchId, businessDate: at(day) }, include: { events: true } });
     expect(saved.events.filter((event) => event.kind === 'finalized')).toHaveLength(1);
     expect(saved.events.find((event) => event.kind === 'baseline')?.payload).toEqual(initial.baseline);
     await expect(prisma.dsrReportEvent.deleteMany({ where: { reportId: saved.id, kind: 'finalized' } })).rejects.toThrow('DSR report events are immutable');
@@ -197,13 +327,29 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
   });
 
   it('exports selected saved values and preserves the old version after revision', async () => {
+    await prisma.product.update({ where: { id: productId }, data: { name: 'Renamed product' } });
+    await prisma.user.update({ where: { id: staffId }, data: { firstName: 'Renamed employee' } });
+    await prisma.expenseType.update({ where: { id: expenseTypeId }, data: { name: 'Renamed expense type', normalizedName: 'renamed expense type', isActive: false } });
+    const late = await prisma.expense.findFirstOrThrow({ where: { branchId, amount: 3 } });
+    await prisma.expense.update({ where: { id: late.id }, data: { deletedAt: new Date() } });
+    const status = await call<{ changes: { removed: { id: string }[] } }>(`${branchId}/${day}/source-status`);
+    expect(status.data.changes.removed.some((entry) => entry.id === late.id)).toBe(true);
     await update({ action: 'revise' });
+    await update({ action: 'check' });
+    await update({ action: 'accept' });
+    expect(report.form.rows?.find((row) => row.kind === 'sale')?.name).toContain('Flavored Fries');
+    expect(report.form.rows?.find((row) => row.id === `expense.${expenseId}`)?.name).toBe('Original supplies type');
+    expect(firstFinal.baseline.evidence?.find((entry) => entry.source === 'attendance_records')?.actor?.name).toBe('Casey Fixture');
+    expect((await call<DsrDetail>(`${branchId}/${day}`, { action: 'finalize', sequence: finalizedSequence })).data.form).toEqual(firstFinal);
     await update({ action: 'correct', fields: { gcash: '777.11' }, reason: 'Verified synthetic version two adjustment' });
     await update({ action: 'finalize' });
     expect(report.form.version).toBe(2);
     expect(report.form.values.totalSales).toBe('841.11');
-    expect((await call<DsrForm>(`${branchId}/${day}/versions/1`)).data).toEqual(firstFinal);
-    const pdf = await fetch(`${base}/api/dsr/${branchId}/${day}/versions/1/pdf`, { headers: { Authorization: `Bearer ${supervisorToken}` } });
+    expect((await call<DsrForm>(`${branchId}/${day}/versions/1`, undefined, adminToken)).data).toEqual(firstFinal);
+    const published = await call<{ dates: { businessDate: string; versions: { version: number }[] }[] }>(`${branchId}/published?on=${day}&version=1`, undefined, adminToken);
+    expect(published.data.dates[0]?.versions.map((entry) => entry.version)).toEqual([2, 1]);
+    expect((await call(`${branchId}/published`, undefined, staffToken)).status).toBe(403);
+    const pdf = await fetch(`${base}/api/dsr/${branchId}/${day}/versions/1/pdf`, { headers: { Authorization: `Bearer ${adminToken}` } });
     expect(pdf.status, pdf.ok ? undefined : await pdf.text()).toBe(200);
     expect(pdf.headers.get('content-disposition')).toContain(`DSR-${day}-v1.pdf`);
     const bytes = Buffer.from(await pdf.arrayBuffer());
@@ -218,7 +364,27 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     }
   }, 120_000);
 
-  it.runIf(Boolean(evidenceDir))('checks the real supervisor page and captures synthetic browser evidence', async () => {
+  it('rehearses the row-event migration on a populated disposable copy', async () => {
+    const migration = await readFile('prisma/migrations/20261203140000_dsr_report_row_changes/migration.sql', 'utf8');
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('CREATE TEMP TABLE dsr_report_events (LIKE public.dsr_report_events INCLUDING ALL) ON COMMIT DROP');
+      await tx.$executeRawUnsafe('ALTER TABLE dsr_report_events DROP CONSTRAINT dsr_report_events_kind_check');
+      await tx.$executeRawUnsafe("ALTER TABLE dsr_report_events ADD CONSTRAINT dsr_report_events_kind_check CHECK (kind IN ('baseline','correction','source-change','source-accepted','finalized','revision'))");
+      await tx.$executeRawUnsafe("INSERT INTO pg_temp.dsr_report_events SELECT * FROM public.dsr_report_events WHERE kind <> 'row-change'");
+      const before = await tx.$queryRaw<{ payload: object }[]>`SELECT payload FROM pg_temp.dsr_report_events WHERE kind = 'finalized' ORDER BY report_id, sequence`;
+      expect(before.length).toBeGreaterThan(0);
+      // Apply the checked-in DDL against the populated shadow table. Prisma's transaction supplies BEGIN/COMMIT.
+      for (const command of migration.split(';').map((entry) => entry.trim()).filter((entry) => entry && !['BEGIN', 'COMMIT'].includes(entry))) {
+        await tx.$executeRawUnsafe(command);
+      }
+      const after = await tx.$queryRaw<{ payload: object }[]>`SELECT payload FROM pg_temp.dsr_report_events WHERE kind = 'finalized' ORDER BY report_id, sequence`;
+      expect(after).toEqual(before);
+      await tx.$executeRaw`INSERT INTO pg_temp.dsr_report_events (report_id, sequence, version, kind, actor_id, actor_name, payload)
+        VALUES ('migration-fixture', 1, 1, 'row-change', 'test', 'Test', '{}')`;
+    });
+  });
+
+  it.runIf(Boolean(evidenceDir) && process.env.DSR_SKIP_BROWSER !== '1')('checks the real supervisor page and captures synthetic browser evidence', async () => {
     if (!evidenceDir) throw new Error('Set the evidence directory for the browser check.');
     const { chromium } = await import('@playwright/test');
     const webRoot = path.resolve(process.cwd(), '../web');
@@ -259,6 +425,25 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dialog.getByLabel('Correction reason').fill('Verified with the synthetic collection worksheet.');
         await dialog.getByRole('button', { name: 'Save correction' }).click();
         await dialog.getByText('279.50', { exact: true }).waitFor();
+        const browserExpense = await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'miscellaneous', amount: 4, incurredAt: at(`${day}T12:00:00Z`) } });
+        await dialog.getByRole('button', { name: 'Check for source changes' }).click();
+        await dialog.getByText('Source changes require review').waitFor();
+        await dialog.getByRole('button', { name: 'Accept reviewed sources' }).click();
+        await dialog.getByLabel('Report row').selectOption(`expense.${browserExpense.id}`);
+        await dialog.getByLabel('Row change reason').fill('Synthetic exclusion example');
+        await dialog.getByRole('button', { name: 'Exclude from DSR' }).click();
+        await dialog.getByText('Show Excluded Rows (1)').waitFor();
+        await dialog.getByLabel('Report row').selectOption(`expense.${browserExpense.id}`);
+        await dialog.getByLabel('Row change reason').fill('Synthetic restoration example');
+        await dialog.getByRole('button', { name: 'Restore row' }).click();
+        await dialog.getByText('Show Excluded Rows (1)').waitFor({ state: 'detached' });
+        await dialog.getByText('Add manual report-only row').click();
+        await dialog.getByLabel('Particular', { exact: true }).fill('Fixture manual annotation');
+        await dialog.getByLabel('Unit', { exact: true }).fill('pc');
+        await dialog.getByLabel('Reported quantity').fill('2');
+        await dialog.getByLabel('Manual row reason').fill('Synthetic adjustment');
+        await dialog.getByRole('button', { name: 'Add manual row' }).click();
+        await dialog.getByText('Fixture manual annotation', { exact: false }).first().waitFor();
         await dialog.evaluate((element) => Reflect.set(element, 'scrollTop', 0));
         await dialog.screenshot({ path: path.join(evidenceDir, 'report-modal-draft.png') });
         await dialog.getByRole('button', { name: 'Finalize version 3' }).click();
@@ -273,13 +458,30 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         expect(content).toContain('1220.25');
         await dialog.getByLabel('Report version').selectOption('1');
         await dialog.getByText('139.00', { exact: true }).waitFor();
-        await page.setViewportSize({ width: 390, height: 844 });
         const region = dialog.getByRole('region', { name: 'Scrollable DSR paper form' });
+        for (const viewport of [{ width: 1280, height: 650 }, { width: 820, height: 1024 }, { width: 390, height: 844 }]) {
+          await page.setViewportSize(viewport);
+          await expect.poll(async () => {
+            const bounds = await dialog.boundingBox();
+            return Boolean(bounds && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
+          }).toBe(true);
+        }
         expect(await region.evaluate((element) => Reflect.get(element, 'scrollWidth') > Reflect.get(element, 'clientWidth'))).toBe(true);
-        await expect.poll(async () => {
-          const bounds = await dialog.boundingBox();
-          return Boolean(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
-        }).toBe(true);
+        await dialog.screenshot({ path: path.join(evidenceDir, 'phone-modal.png') });
+
+        const admin = await browser.newPage({ viewport: { width: 1440, height: 1250 } });
+        const adminDevice = randomUUID();
+        await admin.addInitScript((id) => localStorage.setItem('pc_device_id', id), adminDevice);
+        expect((await admin.request.post(`${webUrl}/api/auth/login`, {
+          data: { email: adminEmail, password: browserPassword, device_id: adminDevice },
+        })).status()).toBe(200);
+        await admin.goto(`${webUrl}/admin/reports/dsr`, { waitUntil: 'domcontentloaded' });
+        await admin.getByLabel('Business date').fill(day);
+        await admin.getByRole('button', { name: 'Current finalized · v3' }).click();
+        const adminReport = admin.getByRole('dialog');
+        await adminReport.getByText('279.50', { exact: true }).first().waitFor();
+        expect(await adminReport.getByRole('button', { name: /Finalize version|Start new version/ }).count()).toBe(0);
+        await adminReport.screenshot({ path: path.join(evidenceDir, 'admin-finalized.png') });
       } finally {
         await browser.close();
       }

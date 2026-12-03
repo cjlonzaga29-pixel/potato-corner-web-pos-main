@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next';
+import path from 'node:path';
 import withPWAInit from '@ducanh2912/next-pwa';
 import { withSentryConfig } from '@sentry/nextjs';
 
@@ -27,6 +28,8 @@ const withPWA = withPWAInit({
 });
 
 const nextConfig: NextConfig = {
+  // Trace this monorepo even when a parent directory also has a lockfile.
+  outputFileTracingRoot: path.resolve(__dirname, '../..'),
   transpilePackages: ['@potato-corner/shared'],
   // Proxies browser calls to the API backend through this same origin.
   // The API and this app live on different domains (Vercel vs Render) —

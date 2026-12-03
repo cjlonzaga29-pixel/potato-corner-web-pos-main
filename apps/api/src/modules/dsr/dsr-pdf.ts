@@ -1,6 +1,6 @@
 import React from 'react';
 import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-pdf/renderer';
-import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, dsrDisplay, type DsrForm, type DsrRow, type DsrSection } from '@potato-corner/shared';
+import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, dsrComparison, dsrDisplay, dsrRowDetail, type DsrForm, type DsrRow } from '@potato-corner/shared';
 import { estimateTextWidthPt } from '../../lib/reports/pdf.js';
 
 const e = React.createElement;
@@ -72,7 +72,10 @@ function stockTable(form: DsrForm, sections: readonly string[], lower = false, r
   const usableWidth = lower ? PAGE_WIDTH - DRAWER_WIDTH - TABLE_GAP : PAGE_WIDTH;
   function paperRow(row: DsrRow) {
     return e(React.Fragment, { key: row.id }, line(columns.map(({ key, width }) => {
-      const value = key === 'name' ? `${row.name}${row.detail ? ` (${row.detail})` : ''}` : key === 'unit' ? row.unit : dsrDisplay(form.values[`${row.id}.${key}`]);
+      const detail = dsrRowDetail(row, form.values, form.correctedFields);
+      const field = `${row.id}.${key}`;
+      const value = key === 'name' ? `${row.name}${detail ? ` (${detail})` : ''}` : key === 'unit' ? row.unit
+        : `${dsrDisplay(form.values[field])}${form.baseline.evidence && form.correctedFields.includes(field) ? '*' : ''}`;
       return { ...fitStockText(value, usableWidth * width / total), width: widthOf(width), align: key === 'name' ? 'left' : key === 'unit' ? 'center' : undefined };
     })));
   }
@@ -88,15 +91,15 @@ function summaryLine(label: string, value: string, bold = false) {
   return line([{ text: label, width: 60, align: 'left', bold }, { text: value, width: 40, bold }]);
 }
 
-function stockBlocks(form: DsrForm, sections: readonly DsrSection[], limit: number, lower = false) {
-  const entries = sections.flatMap<{ section: DsrSection; row: DsrRow | null }>((section) => {
-    const rows = form.baseline.rows.filter((row) => row.section === section);
+function stockBlocks(form: DsrForm, sections: readonly DsrRow['section'][], limit: number, lower = false) {
+  const entries = sections.flatMap<{ section: DsrRow['section']; row: DsrRow | null }>((section) => {
+    const rows = (form.rows ?? form.baseline.rows).filter((row) => row.section === section);
     return rows.length ? rows.map((row) => ({ section, row })) : [{ section, row: null }];
   });
   const blocks = [];
   for (let offset = 0; offset < entries.length; offset += limit) {
     const part = entries.slice(offset, offset + limit);
-    blocks.push(e(View, { key: `${lower ? 'supplies' : 'sales'}.${offset}`, style: offset ? styles.space : undefined, wrap: false }, stockTable(form,
+    blocks.push(e(View, { key: `${sections[0]}.${offset}`, style: offset ? styles.space : undefined, wrap: false }, stockTable(form,
       [...new Set(part.map(({ section }) => section))], lower, part.flatMap(({ row }) => row ? [row] : []))));
   }
   return blocks;
@@ -105,7 +108,7 @@ function stockBlocks(form: DsrForm, sections: readonly DsrSection[], limit: numb
 export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
   if (!form.finalizedAt || form.baseline.templateVersion !== 1) throw new Error('Unsupported finalized DSR snapshot');
   const { baseline, values } = form;
-  const v = (key: string) => dsrDisplay(values[key]);
+  const v = (key: string) => `${dsrDisplay(values[key])}${baseline.evidence && form.correctedFields.includes(key) ? '*' : ''}`;
   const crew = baseline.crewIds.map((id) => e(React.Fragment, { key: id }, line([
     { text: v(`crew.${id}.name`), width: 42, align: 'left' },
     { text: v(`crew.${id}.in`), width: 29, align: 'center' },
@@ -119,11 +122,26 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
     ...(values['cash.coins'] !== '0.00' ? [summaryLine('Centavos', v('cash.coins'))] : []),
     summaryLine('TOTAL', v('cashOnHand'), true));
   const [lowerFirst, ...lowerRest] = stockBlocks(form, DSR_SECTIONS.slice(6), 12, true);
+  const shownRows = form.rows ?? baseline.rows;
+  const expenses = shownRows.filter((row) => row.section === 'EXPENSES');
+  const expenseBlocks = [];
+  for (let index = 0; index < expenses.length; index += 18) {
+    expenseBlocks.push(e(View, { key: `expenses.${index}`, style: [styles.table, styles.space], wrap: false },
+      band('EXPENSE DETAIL'), ...expenses.slice(index, index + 18).map((row) => e(React.Fragment, { key: row.id },
+        line([{ ...fitStockText(row.name, PAGE_WIDTH * 0.6), width: 60, align: 'left' }, { text: v(`${row.id}.amount`), width: 40 }])))));
+  }
 
-  const document = e(Document, { title: `Daily Sales Report ${baseline.businessDate} v${form.version}` },
-    e(Page, { size: 'A4', style: styles.page },
+  const signature = e(View, { key: 'signature', style: styles.space, wrap: false }, e(Text, null, `Prepared by  ${form.preparedBy}`),
+    ...(baseline.evidence && form.correctedFields.length ? [e(Text, { style: styles.muted }, '* Report-only correction')] : []));
+  const page = (key: string, ...body: (React.ReactNode | undefined)[]) =>
+    e(Page, { key, size: 'A4', style: styles.page },
       e(Text, { style: styles.title, fixed: true }, 'DAILY SALES REPORT'),
       e(Text, { style: styles.footer, fixed: true, render: ({ pageNumber, totalPages }) => `${baseline.businessDate}  |  Version ${form.version}  |  ${pageNumber} / ${totalPages}` }),
+      ...body);
+  const unmapped = shownRows.some((row) => row.section === 'UNMAPPED') ? stockBlocks(form, ['UNMAPPED'], 12) : [];
+  const separateExpenses = expenseBlocks.length > 1;
+  const document = e(Document, { title: `Daily Sales Report ${baseline.businessDate} v${form.version}` },
+    page('main',
       e(View, { style: styles.split },
         e(View, { style: styles.branch },
           e(Text, { style: styles.heading }, 'Potato Corner'),
@@ -133,12 +151,17 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
         e(View, { style: [styles.table, { width: '48%' }] },
           line([{ text: 'Crew on Duty', width: 42 }, { text: 'Time In', width: 29 }, { text: 'Time Out', width: 29 }], true),
           ...(crew.length ? crew : [line([{ text: 'Unavailable · no effective attendance records', width: 100, align: 'left' }])]))),
-      ...stockBlocks(form, DSR_SECTIONS.slice(0, 6), 20),
+      ...stockBlocks(form, DSR_SECTIONS.slice(0, 6), 12),
       e(View, { style: [styles.split, styles.space], wrap: false },
         e(View, { style: [styles.branch, { flexBasis: '58%', flexShrink: 1 }] },
-          e(Text, { style: styles.label }, 'Recorded sales and collections (PHP)'),
+          e(Text, { style: styles.label }, values.supplyCollections == null ? 'Recorded sales and collections (PHP)' : 'Sales and collections (PHP)'),
           e(Text, null, `Cash ${v('cash')}   |   Maya ${v('maya')}   |   Other ${v('other')}`),
           e(Text, null, `Discounts ${v('discounts')}   |   Voids ${v('voids')}   |   Refunds processed ${v('refunds')}`),
+          ...(values.supplyCollections == null ? [] : [
+            e(Text, { key: 'collections' }, `Paid supplies ${v('supplyCollections')}   |   Total collections ${v('totalCollected')}`),
+            e(Text, { key: 'supply-tender' }, `Supply tender: Cash ${v('supplies.cash')} · GCash ${v('supplies.gcash')} · Maya ${v('supplies.maya')} · Other ${v('supplies.other')}`),
+          ]),
+          ...dsrComparison(form).map(({ key, label, recorded, reported }) => e(Text, { key }, `${label} · Recorded ${dsrDisplay(recorded)} · Reported ${dsrDisplay(reported)}`)),
           ...baseline.notes.map((note) => e(Text, { key: note, style: styles.muted }, note))),
         e(View, { style: [styles.table, { width: 186 }] },
           summaryLine('Total Sales', v('totalSales'), true), band('Less Expenses'),
@@ -147,6 +170,8 @@ export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
       e(View, { style: styles.split, wrap: false },
         e(View, { style: { flex: 1 } }, lowerFirst), denoms),
       ...lowerRest,
-      e(View, { style: styles.space, wrap: false }, e(Text, null, `Prepared by  ${form.preparedBy}`))));
+      ...(separateExpenses ? [] : [...expenseBlocks, ...unmapped, signature])),
+    ...(separateExpenses ? expenseBlocks.map((block, index) => page(`expense-page.${index}`, block,
+      ...(index === expenseBlocks.length - 1 ? [...unmapped, signature] : []))) : []));
   return renderToBuffer(document);
 }

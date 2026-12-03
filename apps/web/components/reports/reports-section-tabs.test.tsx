@@ -23,7 +23,13 @@ describe('ReportsSectionTabs', () => {
     mockPathname.mockReturnValue('/admin/reports');
     render(<ReportsSectionTabs basePath="/admin/reports" />);
     expect(screen.getByRole('link', { name: 'Sales & operations' }).getAttribute('aria-current')).toBe('page');
-    expect(screen.queryByRole('link', { name: 'DSR' })).toBeNull();
+    expect(screen.getByRole('link', { name: /^Daily Sales Report$/ }).getAttribute('href')).toBe('/admin/reports/dsr');
+  });
+
+  it('marks the read-only Admin DSR tab', () => {
+    mockPathname.mockReturnValue('/admin/reports/dsr');
+    render(<ReportsSectionTabs basePath="/admin/reports" />);
+    expect(screen.getByRole('link', { name: /^Daily Sales Report$/ }).getAttribute('aria-current')).toBe('page');
   });
 
   it('marks the Supervisor DSR tab on the paper report route', () => {

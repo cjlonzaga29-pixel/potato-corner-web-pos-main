@@ -1,7 +1,7 @@
 import { Router, type ErrorRequestHandler, type Request } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate.js';
-import { supervisorOnly } from '../../middleware/authorize.js';
+import { adminOnly, adminOrSupervisor, supervisorOnly } from '../../middleware/authorize.js';
 import { requirePasswordChange } from '../../middleware/require-password-change.js';
 import { cancelPdfWhenClientLeaves, renderPdfIsolated } from '../../lib/reports/pdf-render-pool.js';
 import { ReportError } from '../reports/reports.types.js';
@@ -20,15 +20,30 @@ function actor(req: Request) {
   return req.user;
 }
 
-router.use(authenticate, supervisorOnly, requirePasswordChange);
+router.use(authenticate, adminOrSupervisor, requirePasswordChange);
 
-router.get('/:branchId', async (req, res) => {
-  const params = branch.parse(req.params);
-  const { before } = z.object({ before: date.optional() }).parse(req.query);
-  res.json(response(await dsrService.list(params.branchId, actor(req), before)));
+router.get('/published-branches', adminOnly, async (req, res) => {
+  res.json(response(await dsrService.publishedBranches(actor(req))));
 });
 
-router.post('/:branchId/:date', async (req, res) => {
+router.get('/:branchId', supervisorOnly, async (req, res) => {
+  const params = branch.parse(req.params);
+  const { before, on } = z.object({ before: date.optional(), on: date.optional() }).parse(req.query);
+  res.json(response(await dsrService.list(params.branchId, actor(req), before, on)));
+});
+
+router.get('/:branchId/published', async (req, res) => {
+  const params = branch.parse(req.params);
+  const filters = z.object({ before: date.optional(), on: date.optional(), version: z.coerce.number().int().positive().max(2147483647).optional() }).parse(req.query);
+  res.json(response(await dsrService.published(params.branchId, actor(req), filters)));
+});
+
+router.get('/:branchId/:date/source-status', supervisorOnly, async (req, res) => {
+  const params = day.parse(req.params);
+  res.json(response(await dsrService.sourceStatus(params.branchId, params.date, actor(req))));
+});
+
+router.post('/:branchId/:date', supervisorOnly, async (req, res) => {
   const params = day.parse(req.params);
   res.json(response(await dsrService.mutate(params.branchId, params.date, actor(req), dsrAction.parse(req.body))));
 });

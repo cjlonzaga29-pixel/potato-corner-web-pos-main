@@ -225,7 +225,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
       status: 'completed', inventoryDeductionStatus: 'completed', isOfflineTransaction: true,
       paymentMethod: 'gcash', subtotal: 69, totalAmount: 69, vatAmount: 0, createdAt: at(`${expenseDay}T10:00:00Z`),
       items: { create: [{ productId, productVariantId: variant.id, productNameSnapshot: 'Flavored Fries', variantNameSnapshot: 'Large',
-        unitPriceSnapshot: 69, lineTotal: 69, quantity: 1 }] },
+        unitPriceSnapshot: 69, lineTotal: 69, quantity: 1, deductionSnapshot: [] }] },
     } });
     const lateStatus = await call<{ changed: boolean; changes: { added: { id: string; facts?: Record<string, string> }[] } }>(`${branchId}/${expenseDay}/source-status`);
     expect(lateStatus.data.changed).toBe(true);
@@ -445,11 +445,10 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dialog.getByRole('button', { name: 'Save correction' }).click();
         await summary.getByText('279.50', { exact: true }).waitFor();
         const browserExpense = await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'miscellaneous', amount: 4, incurredAt: at(`${day}T12:00:00Z`) } });
-        const collected = await prisma.transaction.findFirstOrThrow({ where: { branchId, paymentMethod: 'gcash', totalAmount: 75 } });
-        await prisma.transaction.update({ where: { id: collected.id }, data: { totalAmount: 76, subtotal: 81 } });
+        await prisma.expense.update({ where: { id: expenseId }, data: { amount: 24 } });
         await dialog.getByRole('button', { name: 'Check for source changes' }).click();
         await dialog.getByText('Source changes require review').waitFor();
-        await dialog.getByText('Applied correction 215.50', { exact: false }).waitFor();
+        await dialog.getByText('Applied correction 22.00', { exact: false }).waitFor();
         await dialog.screenshot({ path: path.join(evidenceDir, 'source-conflict.png') });
         await dialog.getByRole('button', { name: 'Accept reviewed sources' }).click();
         await dialog.getByLabel('Report row').selectOption(`expense.${browserExpense.id}`);

@@ -851,6 +851,15 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         const dialog = page.getByRole('dialog');
         const summary = dialog.getByRole('table', { name: 'Sales and expenses summary' });
         const captureDirectory = evidenceDir;
+        async function saveEdits() {
+          const [response] = await Promise.all([
+            page.waitForResponse((response) => response.url().endsWith('/paper')
+              && response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'correct'),
+            dialog.getByRole('button', { name: 'Save edits' }).click(),
+          ]);
+          expect(response.status()).toBe(200);
+        }
+
         async function requestPdf(version: number, button: string) {
           const matches = (response: { url: () => string }) => response.url().endsWith('/versions/' + version + '/pdf');
           const [response] = await Promise.all([
@@ -909,7 +918,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await gcash.pressSequentially('215.50');
         await expect.poll(() => gcash.inputValue()).toBe('215.50');
         expect(await gcash.evaluate((input) => Reflect.get(Reflect.get(input, 'ownerDocument'), 'activeElement') === input)).toBe(true);
-        await dialog.getByRole('button', { name: 'Save edits' }).click();
+        await saveEdits();
         await expect.poll(() => summary.locator('[data-dsr-cell="totalSales"]').inputValue()).toBe('279.50');
         expect(await dialog.getByText('Report-only corrections', { exact: true }).count()).toBe(0);
 
@@ -928,13 +937,13 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dialog.getByLabel('Unit', { exact: true }).fill('pc');
         await dialog.getByRole('button', { name: 'Add manual row' }).click();
         await dialog.getByRole('textbox', { name: 'Fixture manual annotation quantity' }).fill('0');
-        await dialog.getByRole('button', { name: 'Save edits' }).click();
+        await saveEdits();
         await dialog.getByRole('button', { name: 'Finalize Version 3' }).waitFor();
         await expect.poll(() => dialog.getByRole('button', { name: 'Finalize Version 3' }).isEnabled()).toBe(true);
         await dialog.evaluate((element) => Reflect.set(element, 'scrollTop', 0));
         await dialog.screenshot({ path: path.join(evidenceDir, 'report-modal-draft.png') });
         await dialog.getByRole('button', { name: 'Finalize Version 3' }).click();
-        await dialog.getByText('Finalized Â· Version 3', { exact: true }).last().waitFor();
+        await dialog.getByText('Finalized · Version 3', { exact: true }).last().waitFor();
         await dialog.screenshot({ path: path.join(evidenceDir, 'report-modal-finalized.png') });
         const content = await downloadPdf(3, 'sample-finalized-dsr.pdf');
         expect(content).toContain('279.50');
@@ -962,7 +971,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         expect(csvText).toContain('1220.25');
         await dialog.getByRole('button', { name: 'Close', exact: true }).click();
         await dateButton.click();
-        await dialog.getByText('Finalized Â· Version 3', { exact: true }).last().waitFor();
+        await dialog.getByText('Finalized · Version 3', { exact: true }).last().waitFor();
         await dialog.getByLabel('Report version').selectOption('2');
         await summary.getByText('841.11', { exact: true }).waitFor();
         expect(await downloadPdf(2, 'version-2.pdf')).toContain('841.11');
@@ -987,7 +996,9 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await page.setViewportSize({ width: 1440, height: 1550 });
         await page.getByRole('button', { name: new RegExp(inventoryDay) }).click();
         const inventory = dialog.getByRole('table', { name: 'Sales and stock particulars' });
-        const friesBase = inventory.getByRole('row').filter({ has: dialog.getByRole('rowheader', { name: 'Fries Base', exact: true }) });
+        const friesBase = inventory.getByRole('row').filter({ hasText: 'Fries Base' });
+        await inventory.waitFor();
+        await writeFile(path.join(evidenceDir, 'stock-main-text.txt'), await inventory.innerText());
         await friesBase.getByRole('cell', { name: '14.000', exact: true }).waitFor();
         await friesBase.getByText('Transfer in', { exact: true }).waitFor();
         await inventory.screenshot({ path: path.join(evidenceDir, 'stock-main-form.png') });
@@ -1011,7 +1022,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
           await mobileReport.screenshot({ path: path.join(evidenceDir, 'phone-editing.png') });
           await mobileReport.getByRole('button', { name: 'Save edits' }).tap();
           await mobileReport.getByRole('button', { name: 'Finalize Version 2' }).tap();
-          await mobileReport.getByText('Finalized Â· Version 2', { exact: true }).last().waitFor();
+          await mobileReport.getByText('Finalized · Version 2', { exact: true }).last().waitFor();
           const mobileCashRow = mobileReport.getByRole('table', { name: 'Sales and collections (PHP)', exact: true })
             .getByRole('row').filter({ has: mobile.getByRole('rowheader', { name: 'Cash', exact: true }) });
           expect(await mobileCashRow.getByRole('cell').textContent()).toMatch(/^0\s*\*?$/);
@@ -1027,7 +1038,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         })).status()).toBe(200);
         await admin.goto(`${webUrl}/admin/reports/dsr`, { waitUntil: 'domcontentloaded' });
         await admin.getByLabel('Business date').fill(day);
-        await admin.getByRole('button', { name: 'Current finalized Â· v3' }).click();
+        await admin.getByRole('button', { name: 'Current finalized · v3' }).click();
         const adminReport = admin.getByRole('dialog');
         await adminReport.getByRole('table', { name: 'Sales and expenses summary' }).getByText('279.50', { exact: true }).waitFor();
         expect(await adminReport.getByRole('button', { name: /Finalize Version|Start revision/ }).count()).toBe(0);

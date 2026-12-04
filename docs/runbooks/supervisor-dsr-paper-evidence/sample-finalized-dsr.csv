@@ -1,0 +1,43 @@
+Branch,Date,Version,Policy,Section,Row ID,Particular,Unit,Metric,Recorded,Reported,Provenance
+DSR Test,2026-11-24,3,2,Report,,,,Branch code,,DSR Test-d4691d7e,Snapshot
+DSR Test,2026-11-24,3,2,Report,,,,Finalized at,,2026-12-04T03:56:26.575Z,Snapshot
+DSR Test,2026-11-24,3,2,Report,,,,Prepared by,,Sam Fixture,Snapshot
+DSR Test,2026-11-24,3,2,Summary,,,,Cash,64.00,64.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,GCash,75.00,215.50,Report-only
+DSR Test,2026-11-24,3,2,Summary,,,,Voids,35.00,35.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,20 peso count,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Refunds processed,75.00,75.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,100 peso count,2,2,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,1000 peso count,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Discounts,10.00,10.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Centavo subtotal (PHP),0.25,0.25,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Denomination Total,1220.25,1220.25,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Total Sales,139.00,279.50,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Cash Sale Voids,35.00,35.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Gross product lines,149.00,149.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Counted Cash,1220.25,1220.25,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Recorded Cash Refunds,75.00,75.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Store Expenses,28.00,26.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.20,,20.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Total collections,139.00,279.50,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.100,,200.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Unknown channel,139.00,139.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,cash.amount.1000,,1000.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Recorded Cash Collections,149.00,149.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,FLAVORED FRIES · gross product sales (PHP),149.00,149.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,miscellaneous (legacy),4.00,4.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Time In · Renamed employee Fixture,00:00,00:00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Time Out · Renamed employee Fixture,21:00,21:00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Crew · Renamed employee Fixture,Renamed employee Fixture,Renamed employee Fixture,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Hours on this Manila date · Renamed employee Fixture,21.000,21.000,Recorded or calculated
+DSR Test,2026-11-24,3,2,OTHERS SUPPLIES,manual.aa2081ce-ae3e-4740-943a-2d55d7b69b7f,Paper count note,pc,Usage,1.000,1.000,Report-only
+DSR Test,2026-11-24,3,2,OTHERS SUPPLIES,manual.b5a981cb-0a54-41b5-8d65-846ce5647a73,Fixture manual annotation,pc,Usage,,0,Report-only
+DSR Test,2026-11-24,3,2,EXPENSES,expense.7b994c24-4f2f-420c-8147-854c815e6b9f,Original supplies type,PHP,Amount,24.00,22.00,Report-only
+DSR Test,2026-11-24,3,2,EXPENSES,expense.8ccc5fb6-a51a-49e6-8bc8-8a6795ad16d8,miscellaneous,PHP,Amount,4.00,4.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,Summary,,,,Original supplies type (6eb76566),24.00,22.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.0b715293ecb1a40ac55c4509c718a543a8250a3d6862227efd40c98652fd7c63,Flavored Fries / Large,pc,U. Price,80.00,80.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.0b715293ecb1a40ac55c4509c718a543a8250a3d6862227efd40c98652fd7c63,Flavored Fries / Large,pc,Usage,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.72451f6b6e28abc704865b151ab7c593c14875242de399f1bb3c2d89e8e45729,Flavored Fries / Large,pc,U. Price,69.00,69.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.72451f6b6e28abc704865b151ab7c593c14875242de399f1bb3c2d89e8e45729,Flavored Fries / Large,pc,Usage,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.0b715293ecb1a40ac55c4509c718a543a8250a3d6862227efd40c98652fd7c63,Flavored Fries / Large,pc,Amount,80.00,80.00,Recorded or calculated
+DSR Test,2026-11-24,3,2,FLAVORED FRIES,sale.72451f6b6e28abc704865b151ab7c593c14875242de399f1bb3c2d89e8e45729,Flavored Fries / Large,pc,Amount,69.00,69.00,Recorded or calculated

@@ -2,7 +2,7 @@
 
 ## Supervisor DSR editable worksheet
 
-The local feature/supervisor-dsr branch adds in-cell report editing and compact saved versions. Supervisors save worksheet values without changing business records, refresh a Manila-date draft, and explicitly start revisions of finalized versions. Admin remains read-only. Finalized screens, PDF and CSV share the saved row and section inclusion. PDF printing uses the same PDF. Existing snapshots retain their calculation policy and presentation. No schema change or data backfill is required. [Supervisor DSR runbook](runbooks/supervisor-dsr.md)
+The local feature/supervisor-dsr branch adds in-cell report editing and compact saved versions. Supervisors save worksheet values without changing business records, refresh a Manila-date draft, and explicitly start revisions of finalized versions. Admin remains read-only. Finalized screens, PDF and CSV share the saved row and section inclusion. PDF printing uses the same PDF. Existing snapshots retain their calculation policy and presentation. No schema change or data backfill is required. Roll out the compatible API and web reader together. [Supervisor DSR runbook](runbooks/supervisor-dsr.md), [worksheet verification](runbooks/supervisor-dsr-paper-evidence/README.md)
 
 
 ## Daily Sales Report inventory wording

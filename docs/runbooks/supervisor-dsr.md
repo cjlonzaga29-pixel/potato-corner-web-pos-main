@@ -14,7 +14,7 @@ One report covers each Asia/Manila calendar date from midnight through the next 
 | Expense and drawer event | Use expense incurred date and drawer event occurrence time. Evidence keeps both entry timestamps and actors. |
 | Crew | Show actual effective clock-in/out timestamps in Manila, with the separate date when it differs. Day Hours is only the overlap with the report window, so an overnight interval allocates its hours once. A missing effective end stays unavailable. Administrative termination is an effective end when ordinary clock-out is absent. |
 
-Drafts refresh on open, when source polling detects a change, and when the Supervisor chooses **Refresh source activity**. Polling defers refresh while cells have unsaved edits. Finalization rechecks the source and returns a refreshed draft for review if it changed at save time. Choose **Start revision** to bring late activity into a new draft after finalization.
+Drafts refresh on open, when source polling detects a change, and when the Supervisor chooses **Refresh source activity**. Polling waits while cells have unsaved edits. A refresh already in flight keeps the cells editable and retains pending typed values. Finalization rechecks the source and returns a refreshed draft for review if it changed at save time. Choose **Start revision** to bring late activity into a new draft after finalization.
 
 ## Inventory quantities and valuation
 
@@ -80,4 +80,6 @@ node apps/api/scripts/verify-dsr-local.mjs --browser --regression
 
 The browser check serves the production Webpack build through next start and imports the compiled Express app. Windows defaults to installed Edge. Set DSR_BROWSER_CHANNEL to use another local browser. For offline Webpack verification, DSR_INTER_FONT can point at a cached Inter Latin variable font file.
 
-See the [editable worksheet handoff](../CURRENT_HANDOFF.md#supervisor-dsr-editable-worksheet). The [policy 2 handoff](supervisor-dsr-policy-evidence/README.md) includes the tested commits, screenshots and exports. The [prior handoff](supervisor-dsr-followup-evidence/README.md) records validation for the earlier policy.
+See the editable worksheet verification and handoff. [Screenshots, PDFs and checks](supervisor-dsr-paper-evidence/README.md), [handoff](../CURRENT_HANDOFF.md#supervisor-dsr-editable-worksheet)
+
+The [policy 2 handoff](supervisor-dsr-policy-evidence/README.md) includes the tested commits, screenshots and exports. The [prior handoff](supervisor-dsr-followup-evidence/README.md) records validation for the earlier policy.

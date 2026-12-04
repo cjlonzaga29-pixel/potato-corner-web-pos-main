@@ -12,7 +12,7 @@ const api = path.join(root, 'apps', 'api');
 const web = path.join(root, 'apps', 'web');
 const build = process.argv.includes('--build-web');
 const browser = process.argv.includes('--browser');
-const artifacts = path.join(root, 'docs', 'runbooks', 'supervisor-dsr-paper-evidence');
+const artifacts = process.env.DSR_EVIDENCE_DIR || path.join(root, 'docs', 'runbooks', 'supervisor-dsr-paper-evidence');
 const logs = path.join(root, '.turbo');
 mkdirSync(logs, { recursive: true });
 

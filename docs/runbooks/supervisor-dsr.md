@@ -65,7 +65,11 @@ Supervisor and read-only Admin views, PDF and CSV use that same saved inclusion 
 
 ## Migration, rollout and rollback
 
-The editable paper form uses the existing append-only event table and JSON payloads. It requires no new migration or backfill. The existing Supervisor DSR migrations through 20261203150000_dsr_calculation_evidence still apply on a fresh environment. Deploy the compatible API and web reader together. Keep the additive schema and immutable snapshots on rollback. Older readers cannot apply the new snapshot’s frozen inclusion fields.
+The editable paper form uses the existing append-only event table and JSON payloads. It requires no new migration or backfill. The existing Supervisor DSR migrations through 20261203150000_dsr_calculation_evidence still apply on a fresh environment. Deploy the API first and wait for its exact SHA before promoting the web reader. The production workflow verifies that the database is already up to date on releases with an unchanged migration set. It stops before API rollout if Prisma reports pending, failed, or divergent migrations.
+
+Older web tabs can reopen historical finalized reports during API rollout. Worksheet changes require the new web, and older renderers receive a reload prompt for compact snapshots. When new web reaches the older API, it uses read-only finalized history. Its worksheet write route is absent on the older API, so it cannot save or finalize through the older contract. Already-published versions are also available through the authorized PDF and CSV endpoints.
+
+Before any paper worksheet event has been written, both components can return to the pre-worksheet build. After paper worksheet events exist, retain a compatible API and web reader or fix forward. The previous API cannot safely interpret the paper draft event semantics or enforce the compact snapshot inclusion rule. Keep the additive schema and immutable snapshots on rollback.
 
 ## Local verification
 

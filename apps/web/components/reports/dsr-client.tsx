@@ -2,15 +2,29 @@
 
 import { useState } from 'react';
 import { Download } from 'lucide-react';
+import type { DsrForm } from '@potato-corner/shared';
 import { apiClient, fetchAuthenticated } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
+
+export class DsrWorksheetUnavailable extends Error {
+  constructor() {
+    super('The worksheet API update is pending. Try again after the update.');
+  }
+}
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const result = await apiClient<T>(path, init);
   if (result.error || result.data === null) {
+    if (path.endsWith('/paper') && typeof result.error === 'object' && result.error?.code === 'NOT_FOUND') {
+      throw new DsrWorksheetUnavailable();
+    }
     throw new Error(typeof result.error === 'object' ? result.error?.message ?? result.error?.code ?? 'Could not load the DSR.' : result.error ?? 'Could not load the DSR.');
   }
   return result.data;
+}
+
+export function requestDsrVersion(path: string, version: number) {
+  return request<DsrForm>(path + '/versions/' + version + '?format=paper');
 }
 
 export function ErrorMessage({ error }: { error: Error | null }) {

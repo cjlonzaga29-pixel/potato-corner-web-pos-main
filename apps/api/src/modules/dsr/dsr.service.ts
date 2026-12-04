@@ -393,6 +393,16 @@ export const dsrService = {
       orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true, code: true } });
   },
 
+  readHistoricalFinalization(branchId: string, businessDate: string, actor: JwtPayload) {
+    return prisma.$transaction(async (tx) => {
+      await authorizeBranch(tx, actor, branchId);
+      const report = await readReport(tx, branchId, businessDate);
+      if (!report || report.events.at(-1)?.kind !== 'finalized') return null;
+      const finalized = detail(report.events);
+      return finalized.form.snapshot ? null : finalized;
+    }, { isolationLevel: 'RepeatableRead' });
+  },
+
   async mutate(branchId: string, businessDate: string, actor: JwtPayload, action: Action): Promise<DsrDetail> {
     return serializable(async (tx) => {
       await authorizeBranch(tx, actor, branchId);

@@ -71,8 +71,9 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
   const supervisorEmail = `Sam-${suffix}@example.test`.toLowerCase();
   const adminEmail = `Admin-${suffix}@example.test`.toLowerCase();
 
-  async function call<T>(path: string, action?: object, token = supervisorToken) {
-    const response = await fetch(`${base}/api/dsr/${path}`, {
+  async function call<T>(path: string, action?: object, token = supervisorToken, legacy = false) {
+    const suffix = legacy ? '' : action ? '/paper' : /\/versions\/\d+$/.test(path) ? '?format=paper' : '';
+    const response = await fetch(`${base}/api/dsr/${path}${suffix}`, {
       method: action ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: action ? JSON.stringify(action) : undefined,
     });
@@ -635,6 +636,20 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     ] } } });
     expect(stored.id).toBeTruthy();
     expect((await call<DsrForm>(`${branchId}/${businessDate}/versions/1`, undefined, adminToken)).data).toEqual(original);
+    const endpoint = branchId + '/' + businessDate;
+    const legacyRead = await call<DsrForm>(endpoint + '/versions/1', undefined, adminToken, true);
+    expect(legacyRead.data).toEqual(original);
+    const legacyOpen = await call<DsrDetail>(endpoint, { action: 'open' }, supervisorToken, true);
+    expect(legacyOpen.data.form).toEqual(original);
+    const legacyWrite = await call(endpoint, { action: 'revise', sequence: 2 }, supervisorToken, true);
+    expect(legacyWrite).toMatchObject({ status: 409, error: { code: 'DSR_WEB_UPGRADE_REQUIRED' } });
+    const compactRead = await call(branchId + '/' + day + '/versions/1', undefined, adminToken, true);
+    expect(compactRead).toMatchObject({ status: 409, error: { code: 'DSR_WEB_UPGRADE_REQUIRED' } });
+    const blockedOpen = await call(branchId + '/2026-10-04', { action: 'open' }, supervisorToken, true);
+    expect(blockedOpen.status).toBe(409);
+    expect(await prisma.dsrReport.count({ where: { branchId, businessDate: at('2026-10-04') } })).toBe(0);
+    expect(await prisma.dsrReportEvent.count({ where: { reportId: stored.id } })).toBe(2);
+
     const pdf = await fetch(`${base}/api/dsr/${branchId}/${businessDate}/versions/1/pdf`, { headers: { Authorization: `Bearer ${adminToken}` } });
     expect(pdf.status).toBe(200);
     const content = pdfText(Buffer.from(await pdf.arrayBuffer()));
@@ -875,6 +890,19 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await adminReport.getByRole('table', { name: 'Sales and expenses summary' }).getByText('279.50', { exact: true }).waitFor();
         expect(await adminReport.getByRole('button', { name: /Finalize Version|Start revision/ }).count()).toBe(0);
         await adminReport.screenshot({ path: path.join(evidenceDir, 'admin-finalized.png') });
+
+        // The old API only has the legacy POST path and sends this 404 for worksheet requests.
+        await page.route('**/api/dsr/**/2026-10-03/paper', (route) => route.fulfill({
+          status: 404, json: { data: null, error: { code: 'NOT_FOUND' }, meta: null },
+        }));
+        await page.goto(webUrl + '/supervisor/reports/dsr', { waitUntil: 'domcontentloaded' });
+        await page.getByLabel('Business date').fill('2026-10-03');
+        await page.getByRole('button', { name: /2026-10-03/ }).click();
+        const compatibleReport = page.getByRole('dialog');
+        await compatibleReport.getByText('Editing becomes available after the worksheet API update.').waitFor();
+        await compatibleReport.getByRole('rowheader', { name: 'Cash On Hand', exact: true }).waitFor();
+        expect(await compatibleReport.getByRole('button', { name: /Start revision|Finalize Version|Save edits/ }).count()).toBe(0);
+
       } finally {
         await browser.close();
       }

@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, FileText } from 'lucide-react';
-import { dsrDisplay, dsrFormValue, type DsrDate, type DsrDetail, type DsrForm, type DsrSection, type DsrSourceStatus } from '@potato-corner/shared';
-import { DsrPdfButtons, ErrorMessage, request } from './dsr-client';
+import { dsrDisplay, dsrFormValue, type DsrDate, type DsrDetail, type DsrSection, type DsrSourceStatus } from '@potato-corner/shared';
+import { DsrPdfButtons, DsrWorksheetUnavailable, ErrorMessage, request, requestDsrVersion } from './dsr-client';
 import { useBranchStore } from '@/stores/branch.store';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -17,22 +17,39 @@ type Action = { action: 'check' | 'finalize' | 'revise' | 'open' }
   | { action: 'exclude' | 'restore'; rowId: string }
   | { action: 'manual'; section: DsrSection | 'EXPENSES'; name: string; unit: string };
 
+type OpenReport =
+  | { kind: 'worksheet'; data: DsrDetail }
+  | { kind: 'historical'; data: Pick<DsrDetail, 'form' | 'versions'> };
+
 function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; date: string; close: () => void; returnFocus: () => void }) {
   const path = `/api/dsr/${branchId}/${date}`;
   const queryClient = useQueryClient();
   const key = ['supervisor-dsr', branchId, date];
-  const post = (action: Action, sequence?: number) => request<DsrDetail>(path, { method: 'POST', body: JSON.stringify({ ...action, sequence }) });
-  const report = useQuery({
+  const post = (action: Action, sequence?: number) => request<DsrDetail>(path + '/paper', { method: 'POST', body: JSON.stringify({ ...action, sequence }) });
+  const report = useQuery<OpenReport>({
     queryKey: key,
     queryFn: async () => {
-      const result = await post({ action: 'open' });
-      void queryClient.invalidateQueries({ queryKey: ['supervisor-dsr-dates', branchId] });
-      return result;
+      try {
+        const result = await post({ action: 'open' });
+        void queryClient.invalidateQueries({ queryKey: ['supervisor-dsr-dates', branchId] });
+        return { kind: 'worksheet', data: result };
+      } catch (error) {
+        if (!(error instanceof DsrWorksheetUnavailable)) throw error;
+        const published = await request<{ dates: { versions: DsrDetail['versions'] }[] }>(
+          '/api/dsr/' + branchId + '/published?on=' + date,
+        );
+        const versions = published.dates[0]?.versions;
+        const latest = versions?.[0];
+        if (!versions || !latest) throw error;
+        const form = await requestDsrVersion(path, latest.version);
+        return { kind: 'historical', data: { form, versions } };
+      }
     },
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const detail = report.data;
+  const current = report.data?.data;
+  const detail = report.data?.kind === 'worksheet' ? report.data.data : undefined;
   const [edits, setEdits] = useState<Record<string, string>>({});
   const hasEdits = Object.keys(edits).length > 0;
   const [version, setVersion] = useState<number | null>(null);
@@ -44,14 +61,14 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
     mutationFn: (action: Action) => post(action, detail?.sequence),
     onSuccess: (result, action) => {
       if (action.action === 'correct') setEdits({});
-      queryClient.setQueryData(key, result);
+      queryClient.setQueryData<OpenReport>(key, { kind: 'worksheet', data: result });
       void queryClient.invalidateQueries({ queryKey: ['supervisor-dsr-dates', branchId] });
       void queryClient.invalidateQueries({ queryKey: statusKey });
     },
   });
-  const versionQuery = useQuery({ queryKey: [...key, 'finalized', version], queryFn: () => request<DsrForm>(`${path}/versions/${version}`), enabled: version !== null, retry: false });
-  const form = version === null ? detail?.form : versionQuery.data;
-  const editing = version === null && form && !form.finalizedAt;
+  const versionQuery = useQuery({ queryKey: [...key, 'finalized', version], queryFn: () => requestDsrVersion(path, version ?? 0), enabled: version !== null, retry: false });
+  const form = version === null ? current?.form : versionQuery.data;
+  const editing = detail && version === null && form && !form.finalizedAt;
   const lastRefresh = useRef<string | undefined>(undefined);
   const changedAt = live.data?.changed ? live.data.checkedAt : undefined;
   const baselineAt = detail?.form.baseline.generatedAt;
@@ -88,23 +105,24 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
           {report.isPending && <p role="status" className="text-sm text-muted-foreground">Loading report…</p>}
           <ErrorMessage error={report.error ?? versionQuery.error ?? mutation.error} />
           {report.isError && <Button variant="outline" onClick={() => void report.refetch()}>Try again</Button>}
-          {detail && (
+          {current && (
             <>
               <div className="flex flex-wrap items-end gap-2">
-                {detail.versions.length > 0 && (
+                {current.versions.length > 0 && (
                   <label className="mr-auto block space-y-1 text-sm font-medium">
                     <span>Report version</span>
                     <select className={input} value={version ?? 'current'} disabled={hasEdits || mutation.isPending} onChange={(event) => setVersion(event.target.value === 'current' ? null : Number(event.target.value))}>
-                      <option value="current">Current · v{detail.form.version}</option>
-                      {detail.versions.filter((entry) => entry.version !== detail.form.version).map((entry) => <option key={entry.version} value={entry.version}>Finalized · v{entry.version}</option>)}
+                      <option value="current">Current · v{current.form.version}</option>
+                      {current.versions.filter((entry) => entry.version !== current.form.version).map((entry) => <option key={entry.version} value={entry.version}>Finalized · v{entry.version}</option>)}
                     </select>
                   </label>
                 )}
                 {form?.finalizedAt && <>
                   <DsrPdfButtons path={path} date={date} version={form.version} />
-                  {version === null && <Button disabled={mutation.isPending} onClick={() => mutation.mutate({ action: 'revise' })}>Start revision</Button>}
+                  {detail && version === null && <Button disabled={mutation.isPending} onClick={() => mutation.mutate({ action: 'revise' })}>Start revision</Button>}
                 </>}
-                {editing && <>
+                {!detail && <p role="status" className="text-sm text-muted-foreground">Editing becomes available after the worksheet API update.</p>}
+                {editing && detail && <>
                   <Button variant="outline" disabled={isPending || !hasEdits} onClick={() => mutate({ action: 'correct', fields: edits })}>Save edits</Button>
                   {hasEdits && <Button variant="ghost" disabled={isPending} onClick={() => { setEdits({}); mutation.reset(); }}>Discard edits</Button>}
                   <Button variant="outline" disabled={isPending || hasEdits} onClick={() => mutate({ action: 'check' })}>Refresh source activity</Button>
@@ -112,8 +130,8 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
                 </>}
                 {mutation.error && <Button variant="outline" onClick={() => { mutation.reset(); void report.refetch(); }}>Reload report</Button>}
               </div>
-              {detail.notice && version === null && <p role="status" className="text-sm">{detail.notice}</p>}
-              {editing && detail.blockers.map((message) => <p key={message} className="text-sm text-muted-foreground">{message}</p>)}
+              {detail?.notice && version === null && <p role="status" className="text-sm">{detail.notice}</p>}
+              {editing && detail?.blockers.map((message) => <p key={message} className="text-sm text-muted-foreground">{message}</p>)}
               {version === null && live.data?.changed && form?.finalizedAt && (
                 <p role="status" className="text-sm text-muted-foreground">New source activity is available in a revision.</p>
               )}
@@ -134,7 +152,7 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
                   </li>)}
                 </ul>
               </details> : null}
-              {detail.rowChanges?.some((entry) => entry.version <= (form?.version ?? 0)) && (
+              {detail?.rowChanges?.some((entry) => entry.version <= (form?.version ?? 0)) && (
                 <details className="rounded-md border p-3 text-sm">
                   <summary>Row change history</summary>
                   <ul className="mt-2 divide-y">{detail.rowChanges.filter((entry) => entry.version <= (form?.version ?? 0)).map((entry) => (
@@ -145,7 +163,7 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
                   ))}</ul>
                 </details>
               )}
-              {detail.corrections.some((entry) => entry.version <= (form?.version ?? 0)) && (
+              {detail?.corrections.some((entry) => entry.version <= (form?.version ?? 0)) && (
                 <details className="rounded-md border p-3 text-sm">
                   <summary className="cursor-pointer font-semibold">View Corrections</summary>
                   <ul className="mt-2 divide-y">
@@ -153,7 +171,7 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
                       <li key={`${entry.sequence}.${entry.field}`} className="py-2">
                         <p className="font-medium">{entry.label} · {dsrDisplay(entry.previous)} → {dsrDisplay(entry.value)}{entry.reverted ? ' · Reverted' : ''}</p>
                         <p>{entry.override ? `Total override / Calculated ${dsrDisplay(entry.calculated)}` : entry.reason}</p>
-                        {editing && !hasEdits && detail.form.correctedFields.includes(entry.field) && !entry.reverted &&
+                        {detail && editing && !hasEdits && detail.form.correctedFields.includes(entry.field) && !entry.reverted &&
                           detail.corrections.filter((item) => item.field === entry.field).at(-1) === entry &&
                           <Button size="sm" variant="link" disabled={isPending} onClick={() => mutate({ action: 'revert', field: entry.field })}>Use source or calculated value</Button>}
                         <p className="text-muted-foreground">Baseline {dsrDisplay(entry.original)} · {entry.actorName} · v{entry.version} · {new Date(entry.createdAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })}</p>

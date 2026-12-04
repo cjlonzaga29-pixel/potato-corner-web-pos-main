@@ -1,6 +1,6 @@
 import React from 'react';
 import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-pdf/renderer';
-import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, dsrComparison, dsrDisplay, dsrPolicyRows, dsrRowDetail, type DsrForm, type DsrRow } from '@potato-corner/shared';
+import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, DSR_SALES_ACTIVITY, DSR_TOTAL_SUMMARY, dsrComparison, dsrDisplay, dsrFormValue, dsrPolicyRows, dsrRowDetail, type DsrForm, type DsrRow } from '@potato-corner/shared';
 import { estimateTextWidthPt } from '../../lib/reports/pdf.js';
 
 const e = React.createElement;
@@ -26,12 +26,15 @@ const styles = StyleSheet.create({
   center: { textAlign: 'center' },
   muted: { color: '#526259', fontSize: 7 },
   space: { marginTop: 10 },
+  compactSpace: { marginTop: 6 },
+  compactHeader: { gap: 3, paddingTop: 2 },
+  compactPair: { flexDirection: 'row', gap: TABLE_GAP, alignItems: 'flex-start' },
 });
 
 type Cell = { text: string; width: number; align?: 'left' | 'center'; bold?: boolean; fontSize?: number };
 
 function line(cells: Cell[], heading = false) {
-  return e(View, { style: styles.line, wrap: false, minPresenceAhead: heading ? 15 : 0, key: cells.map((cell) => cell.text).join('|') },
+  return e(View, { style: styles.line, wrap: false, minPresenceAhead: heading ? 23 : 0, key: cells.map((cell) => cell.text).join('|') },
     cells.map((cell, index) => e(Text, { key: index, style: [styles.cell, { width: `${cell.width}%` },
       ...(cell.fontSize ? [{ fontSize: cell.fontSize }] : []),
       ...(cell.align === 'left' ? [styles.left] : cell.align === 'center' ? [styles.center] : []),
@@ -67,7 +70,7 @@ function fitStockText(text: string, width: number) {
 }
 
 function stockTable(form: DsrForm, sections: readonly string[], lower = false, rows = form.baseline.rows) {
-  const columns: readonly (typeof DSR_COLUMNS)[number][] = lower ? DSR_COLUMNS.slice(0, 8) : DSR_COLUMNS;
+  const columns: readonly (typeof DSR_COLUMNS)[number][] = lower && !form.snapshot ? DSR_COLUMNS.slice(0, 8) : DSR_COLUMNS;
   const total = columns.reduce<number>((sum, column) => sum + column.width, 0);
   const widthOf = (width: number) => width / total * 100;
   const usableWidth = lower ? PAGE_WIDTH - DRAWER_WIDTH - TABLE_GAP : PAGE_WIDTH;
@@ -76,7 +79,7 @@ function stockTable(form: DsrForm, sections: readonly string[], lower = false, r
       const detail = dsrRowDetail(row, form.values, form.correctedFields);
       const field = `${row.id}.${key}`;
       const value = key === 'name' ? `${row.name}${detail ? ` (${detail})` : ''}` : key === 'unit' ? row.unit
-        : `${dsrDisplay(form.values[field])}${form.baseline.evidence && form.correctedFields.includes(field) ? '*' : ''}`;
+        : `${dsrFormValue(form, field)}${form.values[field] != null && form.baseline.evidence && form.correctedFields.includes(field) ? '*' : ''}`;
       return { ...fitStockText(value, usableWidth * width / total), width: widthOf(width), align: key === 'name' ? 'left' : key === 'unit' ? 'center' : undefined };
     })));
   }
@@ -106,8 +109,75 @@ function stockBlocks(form: DsrForm, sections: readonly DsrRow['section'][], limi
   return blocks;
 }
 
+function compactDocument(form: DsrForm) {
+  const { baseline } = form;
+  const shown = new Set(form.snapshot?.fields);
+  const rows = form.rows ?? [];
+  const corrected = new Set(form.correctedFields);
+  const v = (key: string) => {
+    const value = dsrFormValue(form, key);
+    return value && corrected.has(key) ? `${value}*` : value;
+  };
+  const group = (title: string, lines: readonly (readonly [string, string])[]) => {
+    const visible = lines.filter(([key]) => shown.has(key));
+    return visible.length
+      ? e(View, { key: title, style: [styles.table, styles.compactSpace] }, band(title),
+        ...visible.map(([key, label]) => e(React.Fragment, { key }, summaryLine(label, v(key)))))
+      : null;
+  };
+  const stock = (sections: readonly DsrRow['section'][]) => sections.flatMap((section) => {
+    const matching = rows.filter((row) => row.section === section);
+    return matching.length ? [e(View, { key: section, style: styles.compactSpace }, stockTable(form, [section], false, matching))] : [];
+  });
+  const denominations = DSR_DENOMINATIONS.filter((amount) => shown.has(`cash.${amount}`) || shown.has(`cash.amount.${amount}`));
+  const expenses = rows.filter((row) => row.section === 'EXPENSES');
+  const sales = group('SALES AND COLLECTIONS (PHP)', DSR_SALES_ACTIVITY);
+  const summary = group('SALES AND EXPENSES', DSR_TOTAL_SUMMARY);
+  return e(Document, { title: `Daily Sales Report ${baseline.businessDate} v${form.version}` },
+    e(Page, { size: 'A4', style: [styles.page, styles.policyPage] },
+      e(Text, { style: styles.title, fixed: true }, 'DAILY SALES REPORT'),
+      e(Text, { style: styles.footer, fixed: true, render: ({ pageNumber, totalPages }) =>
+        `${baseline.businessDate}  |  Version ${form.version}  |  ${pageNumber} / ${totalPages}` }),
+      e(View, { style: styles.compactHeader, wrap: false },
+        e(Text, { style: styles.heading }, 'Potato Corner'),
+        e(Text, null, `Branch  ${baseline.branch.name} (${baseline.branch.code})`),
+        e(Text, null, `Date  ${baseline.businessDate} / Asia/Manila`),
+        e(Text, null, `Finalized / Version ${form.version}`),
+        e(Text, null, `Calculation policy ${baseline.calculationPolicyVersion}`),
+        e(Text, null, `Prepared by  ${form.preparedBy}`),
+        form.correctedFields.some((key) => shown.has(key) && form.values[key] != null) &&
+          e(Text, { style: styles.muted }, '* Edited in this report')),
+      !rows.length && !shown.size && e(Text, { style: styles.compactSpace }, 'No reported activity'),
+      baseline.crewIds.length > 0 && e(View, { style: [styles.table, styles.compactSpace] },
+        line([{ text: 'Crew on Duty', width: 42 }, { text: 'Time In', width: 21 }, { text: 'Time Out', width: 21 }, { text: 'Day Hours', width: 16 }], true),
+        ...baseline.crewIds.map((id) => e(React.Fragment, { key: id }, line([
+          { text: v(`crew.${id}.name`), width: 42, align: 'left' },
+          { text: v(`crew.${id}.in`), width: 21 },
+          { text: v(`crew.${id}.out`), width: 21 }, { text: v(`crew.${id}.hours`), width: 16 },
+        ])))),
+      ...stock(DSR_SECTIONS.slice(0, 6)),
+      sales && summary ? e(View, { style: styles.compactPair, wrap: false },
+        e(View, { style: { flex: 1 } }, sales), e(View, { style: { flex: 1 } }, summary)) : sales ?? summary,
+      ...stock(DSR_SECTIONS.slice(6)),
+      (denominations.length > 0 || shown.has('cash.coins') || shown.has('cashOnHand')) && e(View, { style: [styles.table, styles.compactSpace, { width: 168 }] },
+        band('SALES BREAKDOWN'),
+        ...denominations.map((amount) => e(React.Fragment, { key: amount }, line([
+          { text: String(amount), width: 34, align: 'left' },
+          { text: v(`cash.${amount}`), width: 23 }, { text: v(`cash.amount.${amount}`), width: 43 },
+        ]))),
+        shown.has('cash.coins') && summaryLine('Centavos', v('cash.coins')),
+        shown.has('cashOnHand') && summaryLine('DENOMINATION TOTAL', v('cashOnHand'), true)),
+      expenses.length > 0 && e(View, { style: [styles.table, styles.compactSpace] }, band('EXPENSE DETAIL'),
+        ...expenses.map((row) => e(React.Fragment, { key: row.id },
+          line([{ ...fitStockText(row.detail ? `${row.name} / ${row.detail}` : row.name, PAGE_WIDTH * 0.6), width: 60, align: 'left' },
+            { text: v(`${row.id}.amount`), width: 40 }])))),
+      ...stock(['UNMAPPED']),
+      ...dsrPolicyRows(form).map(({ name, lines }) => group(name, lines.map(({ key, label }) => [key, label])))));
+}
+
 export async function renderDsrPdf(form: DsrForm): Promise<Buffer> {
   if (!form.finalizedAt || form.baseline.templateVersion !== 1) throw new Error('Unsupported finalized DSR snapshot');
+  if (form.snapshot) return renderToBuffer(compactDocument(form));
   const { baseline, values } = form;
   const policy = baseline.calculationPolicyVersion;
   const v = (key: string) => `${dsrDisplay(values[key])}${baseline.evidence && form.correctedFields.includes(key) ? '*' : ''}`;

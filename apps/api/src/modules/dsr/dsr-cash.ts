@@ -21,7 +21,7 @@ function verifiedCount(shift: Shift | undefined, type: 'opening' | 'closing') {
 
 export function compileDrawer(input: {
   range: { gte: Date; lt: Date }; shifts: Shift[]; sales: Amount[]; refunds: Amount[]; voids: Amount[];
-  supplyCash: Prisma.Decimal; expenses: Expense[]; events: CashEvent[]; cashTimes: Date[];
+  supplyCash: Prisma.Decimal | null; expenses: Expense[]; events: CashEvent[]; cashTimes: Date[];
 }) {
   const { range, shifts, expenses, events } = input;
   const fields: Record<string, DsrField> = {};
@@ -33,17 +33,24 @@ export function compileDrawer(input: {
   const opening = first && first.startedAt >= range.gte ? verifiedCount(first, 'opening') : null;
   const endingShift = last?.closedAt && last.closedAt >= range.gte && last.closedAt < range.lt ? last : undefined;
   const closing = verifiedCount(endingShift, 'closing');
-  const sales = sum(input.sales.filter((row) => row.paymentMethod === 'cash'), (row) => row.totalAmount);
-  const refunds = sum(input.refunds.filter((row) => row.paymentMethod === 'cash'), (row) => row.totalAmount);
-  const voids = sum(input.voids.filter((row) => row.paymentMethod === 'cash'), (row) => row.totalAmount);
-  const cashIn = sum(events.filter((row) => row.direction === 'cash_in'), (row) => row.amount);
-  const cashOut = sum(events.filter((row) => row.direction === 'cash_out' && !row.expense), (row) => row.amount);
-  const linkedCashOut = sum(events.filter((row) => row.direction === 'cash_out' && row.expense), (row) => row.amount);
-  const expenseCash = sum(expenses.filter((row) => row.funding === 'drawer' && !row.drawerCashEvent), (row) => row.amount).plus(linkedCashOut);
+  const cashSales = input.sales.filter((row) => row.paymentMethod === 'cash');
+  const cashRefunds = input.refunds.filter((row) => row.paymentMethod === 'cash');
+  const cashVoids = input.voids.filter((row) => row.paymentMethod === 'cash');
+  const cashIns = events.filter((row) => row.direction === 'cash_in');
+  const cashOuts = events.filter((row) => row.direction === 'cash_out' && !row.expense);
+  const drawerExpenses = expenses.filter((row) => row.funding === 'drawer' && !row.drawerCashEvent);
+  const linkedExpenses = events.filter((row) => row.direction === 'cash_out' && row.expense);
+  const sales = sum(cashSales, (row) => row.totalAmount);
+  const refunds = sum(cashRefunds, (row) => row.totalAmount);
+  const voids = sum(cashVoids, (row) => row.totalAmount);
+  const cashIn = sum(cashIns, (row) => row.amount);
+  const cashOut = sum(cashOuts, (row) => row.amount);
+  const linkedCashOut = sum(linkedExpenses, (row) => row.amount);
+  const expenseCash = sum(drawerExpenses, (row) => row.amount).plus(linkedCashOut);
   const unknown = expenses.some((row) => !row.funding && !row.drawerCashEvent);
   const invalidLink = events.some((row) => row.expense && (row.expense.branchId !== row.branchId ||
     (row.expense.funding != null && row.expense.funding !== 'drawer') || !row.expense.amount.eq(row.amount)));
-  const collections = sales.plus(input.supplyCash);
+  const collections = sales.plus(input.supplyCash ?? 0);
   const cashActivity = [collections, refunds, voids, cashIn, cashOut, expenseCash].some((amount) => !amount.isZero());
   const unresolved = chronological.some((shift) => !['closed', 'flagged'].includes(shift.status));
   const beforeOpening = first && input.cashTimes.some((time) => time < first.startedAt);
@@ -63,12 +70,12 @@ export function compileDrawer(input: {
     ? opening.total.plus(collections).plus(cashIn).minus(refunds).minus(voids).minus(expenseCash).minus(cashOut) : null;
   const money = (key: string, label: string, value: Prisma.Decimal | null) => { fields[key] = { label, value: value?.toFixed(2) ?? null }; };
   money('drawerOpening', 'Opening Cash', opening?.total ?? null);
-  money('drawerCollections', 'Recorded Cash Collections', collections);
-  money('drawerCashIn', 'Recorded Cash In', cashIn);
-  money('drawerRefunds', 'Recorded Cash Refunds', refunds);
-  money('drawerVoids', 'Cash Sale Voids', voids);
-  money('drawerExpenses', 'Expenses Paid From Drawer', unknown ? null : expenseCash);
-  money('drawerCashOut', 'Recorded Cash Out', cashOut);
+  money('drawerCollections', 'Recorded Cash Collections', cashSales.length || input.supplyCash != null ? collections : null);
+  money('drawerCashIn', 'Recorded Cash In', cashIns.length ? cashIn : null);
+  money('drawerRefunds', 'Recorded Cash Refunds', cashRefunds.length ? refunds : null);
+  money('drawerVoids', 'Cash Sale Voids', cashVoids.length ? voids : null);
+  money('drawerExpenses', 'Expenses Paid From Drawer', !unknown && (drawerExpenses.length || linkedExpenses.length) ? expenseCash : null);
+  money('drawerCashOut', 'Recorded Cash Out', cashOuts.length ? cashOut : null);
   money('drawerExpected', 'Expected Cash on Hand', expected);
   money('drawerCounted', 'Counted Cash', closing?.total ?? null);
   money('drawerVariance', 'Drawer Variance', closing && expected && !afterClosing ? closing.total.minus(expected) : null);
@@ -84,9 +91,12 @@ export function compileDrawer(input: {
   if (cashActivity && endingShift?.closingCashAmount != null && !closing) blockers.push('The recorded closing drawer count conflicts with its denominations.');
   if (invalidLink) blockers.push('A recorded cash-out conflicts with the branch, funding or amount of its linked expense.');
   for (const denomination of DSR_DENOMINATIONS) {
-    const count = closing?.rows.find((entry) => entry.denomination.eq(denomination))?.count ?? 0;
-    fields[`cash.${denomination}`] = { label: `${denomination} peso count`, value: closing ? String(count) : null, edit: 'count' };
+    const count = closing?.rows.find((entry) => entry.denomination.eq(denomination))?.count;
+    fields[`cash.${denomination}`] = { label: `${denomination} peso count`, value: count == null ? null : String(count),
+      edit: 'count', ...(closing && count == null ? { knownAbsent: true as const } : {}) };
   }
-  fields['cash.coins'] = { label: 'Centavo subtotal (PHP)', value: closing ? sum(closing.rows.filter((count) => count.denomination.lt(1)), (count) => count.totalValue).toFixed(2) : null, edit: 'money' };
+  const centavos = closing?.rows.filter((count) => count.denomination.lt(1)) ?? [];
+  fields['cash.coins'] = { label: 'Centavo subtotal (PHP)', value: centavos.length ? sum(centavos, (count) => count.totalValue).toFixed(2) : null,
+    edit: 'money', ...(closing && !centavos.length ? { knownAbsent: true as const } : {}) };
   return { fields, blockers, notes };
 }

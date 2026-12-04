@@ -52,7 +52,7 @@ export function DsrPdfButtons({ path, date, version }: { path: string; date: str
   }
 
   return <div className="flex flex-wrap items-center gap-2">
-    <Button variant="outline" disabled={pdfBusy} onClick={() => void exportReport(false)}>Open PDF</Button>
+    <Button variant="outline" disabled={pdfBusy} onClick={() => void exportReport(false)}>Open / print PDF</Button>
     <Button variant="outline" disabled={pdfBusy} onClick={() => void exportReport(true)}><Download className="mr-2 h-4 w-4" /> Download PDF</Button>
     <Button variant="outline" disabled={pdfBusy} onClick={() => void exportReport(true, 'csv')}>Download CSV</Button>
     <ErrorMessage error={pdfError} />

@@ -12,7 +12,7 @@ const api = path.join(root, 'apps', 'api');
 const web = path.join(root, 'apps', 'web');
 const build = process.argv.includes('--build-web');
 const browser = process.argv.includes('--browser');
-const artifacts = path.join(root, 'docs', 'runbooks', 'supervisor-dsr-policy-evidence');
+const artifacts = path.join(root, 'docs', 'runbooks', 'supervisor-dsr-paper-evidence');
 const logs = path.join(root, '.turbo');
 mkdirSync(logs, { recursive: true });
 
@@ -72,7 +72,7 @@ const args = build ? ['node_modules/next/dist/bin/next', 'build'] : [
   'node_modules/tsx/dist/cli.mjs', 'scripts/with-test-postgres.ts',
   `node node_modules/vitest/vitest.mjs run --no-file-parallelism ${suite}`,
 ];
-const log = createWriteStream(path.join(logs, build ? 'dsr-policy-webpack.log' : 'dsr-policy-api.log'), { flags: 'a' });
+const log = createWriteStream(path.join(logs, build ? 'dsr-paper-webpack.log' : 'dsr-paper-api.log'), { flags: 'a' });
 log.write(`\n${new Date().toISOString()} ${build ? 'Production Webpack build' : browser ? 'API and production browser checks' : 'API checks'}\n`);
 const child = spawn(process.execPath, args, { cwd: build ? web : api, env, windowsHide: true });
 for (const stream of [child.stdout, child.stderr]) {

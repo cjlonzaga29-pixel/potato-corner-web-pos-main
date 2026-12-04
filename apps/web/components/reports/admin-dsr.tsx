@@ -2,10 +2,9 @@
 
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { DsrForm } from '@potato-corner/shared';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DsrPdfButtons, ErrorMessage, request } from './dsr-client';
+import { DsrPdfButtons, ErrorMessage, request, requestDsrVersion } from './dsr-client';
 import { DsrPaperForm } from './dsr-form';
 
 interface PublishedDay {
@@ -19,7 +18,7 @@ const base = '/api/dsr';
 function Snapshot({ branchId, date, version, close }: { branchId: string; date: string; version: number; close: () => void }) {
   const path = `${base}/${branchId}/${date}`;
   const snapshot = useQuery({ queryKey: ['admin-dsr-snapshot', branchId, date, version],
-    queryFn: () => request<DsrForm>(`${path}/versions/${version}`), retry: false });
+    queryFn: () => requestDsrVersion(path, version), retry: false });
   return <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
     <DialogContent size="wide" className="transition-none">
       <DialogHeader>

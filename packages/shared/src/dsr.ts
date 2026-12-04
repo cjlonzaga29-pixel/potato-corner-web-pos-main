@@ -50,6 +50,8 @@ export interface DsrField {
   note?: string;
   edit?: 'money' | 'quantity' | 'count' | 'text';
   required?: boolean;
+  sourcePresent?: boolean;
+  knownAbsent?: true;
 }
 
 export interface DsrRow {
@@ -63,6 +65,7 @@ export interface DsrRow {
   unitId?: string;
   expenseTypeId?: string;
   supplyKind?: 'free' | 'paid';
+  sourcePresent?: boolean;
 }
 
 export interface DsrEvidence {
@@ -104,6 +107,7 @@ export interface DsrBaseline {
   blockers: string[];
   evidence?: DsrEvidence[];
   hasActivity?: boolean;
+  paper?: true;
 }
 
 export interface DsrCorrection {
@@ -114,6 +118,8 @@ export interface DsrCorrection {
   value: string | null;
   reason: string;
   reverted: boolean;
+  override?: boolean;
+  calculated?: string | null;
   actorId: string;
   actorName: string;
   createdAt: string;
@@ -131,11 +137,42 @@ export interface DsrForm {
   rows?: DsrRow[];
   excludedRows?: DsrRow[];
   recordedTotals?: Record<string, string | null>;
+  calculatedTotals?: Record<string, string | null>;
+  snapshot?: { fields: string[] };
 }
+
+export function dsrOverrideType(key: string): DsrField['edit'] {
+  if (/^stock\..+\.(pullout|total|usage|ending)$/.test(key)) return 'quantity';
+  if (/^(sale|supply|supply-catalog)\..+\.amount$/.test(key)) return 'money';
+  if (['totalSales', 'productGross', 'totalCollected', 'supplyCollections', 'storeExpenses', 'cashOnHand',
+    'drawerExpected', 'drawerCounted', 'drawerVariance', 'discounts', 'refunds', 'voids'].includes(key)) return 'money';
+  return undefined;
+}
+
+export function dsrFormValue(form: DsrForm, key: string) {
+  return form.baseline.paper ? dsrPaperValue(form.values[key]) : dsrDisplay(form.values[key]);
+}
+
+export function dsrPaperValue(value: string | null | undefined) {
+  return value && /^-?0(?:\.0+)?$/.test(value) ? '0' : value ?? '';
+}
+
+export const DSR_SALES_ACTIVITY = [
+  ['cash', 'Cash'], ['gcash', 'GCash'], ['maya', 'Maya'], ['other', 'Other'],
+  ['discounts', 'Discounts'], ['voids', 'Voids'], ['refunds', 'Refunds processed'],
+  ['supplyCollections', 'Paid supplies'], ['totalCollected', 'Total collections'],
+  ['supplies.cash', 'Supply tender · Cash'], ['supplies.gcash', 'Supply tender · GCash'],
+  ['supplies.maya', 'Supply tender · Maya'], ['supplies.other', 'Supply tender · Other'],
+] as const;
+
+export const DSR_TOTAL_SUMMARY = [
+  ['totalSales', 'Total Sales'], ...DSR_SUMMARY, ['drawerExpected', 'Expected Cash on Hand'],
+  ['drawerCounted', 'Counted Cash'], ['drawerVariance', 'Drawer Variance'],
+] as const;
 
 export function dsrPolicyRows(form: DsrForm) {
   if (!form.baseline.calculationPolicyVersion) return [];
-  return [
+  const groups = [
     { name: 'Sales Channels (PHP)', lines: DSR_CHANNELS.map(([key, label]) => ({ label, key: `channel.${key}` })) },
     { name: 'Product Payment Methods (PHP)', lines: [
       { key: 'cash', label: 'Cash' }, { key: 'gcash', label: 'GCash' }, { key: 'maya', label: 'Maya' },
@@ -161,12 +198,17 @@ export function dsrPolicyRows(form: DsrForm) {
       name: `${row.name} (${row.unit})`, lines: DSR_STOCK_METRICS.map(([key, label]) => ({ key: `${row.id}.${key}`, label })),
     })),
   ];
+  if (!form.snapshot) return groups;
+  const shown = new Set(form.snapshot.fields);
+  return groups.map((group) => ({ ...group, lines: group.lines.filter(({ key }) => shown.has(key)) }))
+    .filter(({ lines }) => lines.length);
 }
 
 export interface DsrDetail {
   form: DsrForm;
   sequence: number;
   blockers: string[];
+  notice?: string;
   corrections: DsrCorrection[];
   sourceReview: DsrBaseline | null;
   rowChanges?: DsrRowChange[];
@@ -202,7 +244,7 @@ export function compareDsrEvidence(before: DsrBaseline, after: DsrBaseline): Dsr
 }
 
 export function dsrRowDetail(row: DsrRow, values: DsrForm['values'], corrected: readonly string[]): string | undefined {
-  if (row.kind === 'supply') {
+  if (row.kind === 'supply' && row.sourcePresent === undefined) {
     const price = values[`${row.id}.price`];
     const amount = values[`${row.id}.amount`];
     const costKey = `${row.id}.inventoryCost`;

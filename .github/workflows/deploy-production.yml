@@ -221,14 +221,24 @@ jobs:
       # required reviewers setting, not a workflow step. It is requested only
       # after the validate job above has passed for this exact commit.
 
-      - name: Run database migrations (production)
+      - name: Check or apply database migrations (production)
         # Uses the direct (non-pooled) connection string, not the pooler
         # secret below — the session pooler caps concurrent clients at 15
         # and migrate deploy needs a session-level connection of its own.
         if: ${{ steps.tip.outputs.current == 'true' }}
         working-directory: apps/api
-        run: pnpm exec prisma migrate deploy
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$PREVIOUS_MAIN_SHA"
+          MIGRATION_CHANGES=$(git diff --name-only "$PREVIOUS_MAIN_SHA" "$GITHUB_SHA" -- ':(top)apps/api/prisma/migrations')
+          if [ -z "$MIGRATION_CHANGES" ]; then
+            pnpm exec prisma migrate status
+            echo "No migration changes in this release. Production must already be up to date."
+          else
+            pnpm exec prisma migrate deploy
+          fi
         env:
+          PREVIOUS_MAIN_SHA: ${{ github.event.before }}
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL_DIRECT }}
           DIRECT_URL: ${{ secrets.PRODUCTION_DATABASE_URL_DIRECT }}
 

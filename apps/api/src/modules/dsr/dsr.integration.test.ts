@@ -71,8 +71,9 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
   const supervisorEmail = `Sam-${suffix}@example.test`.toLowerCase();
   const adminEmail = `Admin-${suffix}@example.test`.toLowerCase();
 
-  async function call<T>(path: string, action?: object, token = supervisorToken) {
-    const response = await fetch(`${base}/api/dsr/${path}`, {
+  async function call<T>(path: string, action?: object, token = supervisorToken, legacy = false) {
+    const suffix = legacy ? '' : action ? '/paper' : /\/versions\/\d+$/.test(path) ? '?format=paper' : '';
+    const response = await fetch(`${base}/api/dsr/${path}${suffix}`, {
       method: action ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: action ? JSON.stringify(action) : undefined,
     });
@@ -225,7 +226,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(older.data.dates.length).toBeGreaterThan(0);
     expect(older.data.dates.every((entry) => entry.businessDate < result.data.nextBefore)).toBe(true);
     expect((await call<{ dates: DsrDate[] }>(`${branchId}?on=2026-11-10`)).data.dates[0]?.status).toBe('No Activity');
-    expect((await call(`${branchId}/2026-11-10`, { action: 'open' })).error?.code).toBe('DSR_NO_ACTIVITY');
+    expect((await call(`${branchId}/2026-11-10`, { action: 'open' })).status).toBe(200);
     expect((await call(otherBranchId)).status).toBe(403);
     expect((await call(branchId, undefined, staffToken)).status).toBe(403);
     expect((await call(`${otherBranchId}/${day}`, { action: 'open' })).status).toBe(403);
@@ -262,9 +263,9 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(lateStatus.data.changes.added.find((entry) => entry.id === offline.id)?.facts).toMatchObject({
       occurredAt: `${expenseDay}T10:00:00.000Z`, enteredAt: `${expenseDay}T18:00:00.000Z`,
     });
-    expect((await call<DsrForm>(`${branchId}/${expenseDay}/versions/1`, undefined, adminToken)).data.values.totalSales).toBe('0.00');
+    expect((await call<DsrForm>(`${branchId}/${expenseDay}/versions/1`, undefined, adminToken)).data.values.totalSales).toBeNull();
     const supplies = await call<DsrDetail>(`${branchId}/${suppliesDay}`, { action: 'open' });
-    expect(supplies.data.form.values).toMatchObject({ totalSales: '0.00', supplyCollections: '8.00', 'supplies.gcash': '8.00', totalCollected: '8.00' });
+    expect(supplies.data.form.values).toMatchObject({ totalSales: null, supplyCollections: '8.00', 'supplies.gcash': '8.00', totalCollected: '8.00' });
     expect(supplies.data.form.baseline.rows.filter((row) => row.kind === 'supply')).toHaveLength(2);
     expect(supplies.data.form.values).toMatchObject({ 'supplyCost.free': '0.0000', 'supplyCost.paid': null });
     const overnight = await call<DsrDetail>(`${branchId}/${overnightDay}`, { action: 'open' });
@@ -274,7 +275,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(overnight.data.form.values[`crew.${crew}.hours`]).toBe('1.000');
   }, 120_000);
 
-  it('uses the Manila window and canonical ledger, and blocks unresolved evidence even with zero or excluded rows', async () => {
+  it('uses the Manila window and canonical ledger, and keeps missing evidence unknown while allowing report corrections', async () => {
     const inventoryPath = `${branchId}/${inventoryDay}`;
     const inventory = await call<DsrDetail>(inventoryPath, { action: 'open' });
     expect(inventory.data.form.rows?.filter((row) => row.kind === 'stock')).toHaveLength(2);
@@ -302,24 +303,26 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     const broken = await call<DsrDetail>(brokenPath, { action: 'open' });
     expect(broken.data.form.values[`${stockRow}.begin`]).toBeNull();
     const edited = await call<DsrDetail>(brokenPath, { action: 'correct', sequence: broken.data.sequence, fields: { [`${stockRow}.begin`]: '0' }, reason: 'Exercise missing source validation' });
-    expect(edited.status).toBe(422);
-    const excluded = await call<DsrDetail>(brokenPath, { action: 'exclude', sequence: broken.data.sequence, rowId: stockRow, reason: 'Exercise exclusion validation' });
+    expect(edited.status).toBe(200);
+    expect(edited.data.form.values[stockRow + '.begin']).toBe('0.000');
+    expect(edited.data.form.values[stockRow + '.ending']).toBeNull();
+    const excluded = await call<DsrDetail>(brokenPath, { action: 'exclude', sequence: edited.data.sequence, rowId: stockRow, reason: 'Exercise exclusion validation' });
     expect(excluded.data.form.excludedRows?.[0]?.id).toBe(stockRow);
-    expect((await call(brokenPath, { action: 'finalize', sequence: excluded.data.sequence })).error?.code).toBe('DSR_INCOMPLETE');
+    expect((await call<DsrDetail>(brokenPath, { action: 'finalize', sequence: excluded.data.sequence })).data.form.finalizedAt).toBeTruthy();
     const uncounted = await call<DsrDetail>(`${branchId}/2026-11-25`, { action: 'open' });
-    expect(uncounted.data.blockers.join(' ')).toContain('open or unsettled shifts');
+    expect(uncounted.data.form.baseline.blockers.join(' ')).toContain('open or unsettled shifts');
 
     const result = await call<DsrDetail>(`${branchId}/${day}`, { action: 'open' });
     expect(result.status, JSON.stringify(result.error)).toBe(200);
     report = result.data;
     initial = report.form;
     expect(initial.baseline.sources).toMatchObject({ start: '2026-11-23T16:00:00.000Z', end: '2026-11-24T16:00:00.000Z' });
-    expect(initial.values).toMatchObject({ cash: '64.00', gcash: '75.00', maya: '0.00', totalSales: '139.00', discounts: '10.00', voids: '35.00', refunds: '75.00', storeExpenses: '20.00', cashOnHand: '1220.25' });
+    expect(initial.values).toMatchObject({ cash: '64.00', gcash: '75.00', maya: null, totalSales: '139.00', discounts: '10.00', voids: '35.00', refunds: '75.00', storeExpenses: '20.00', cashOnHand: '1220.25' });
     expect(initial.baseline.rows.filter((row) => row.section === 'FLAVORED FRIES').map((row) => initial.values[`${row.id}.price`]).sort()).toEqual(['69.00', '80.00']);
     expect((await call(`${branchId}/${day}/versions/1`)).status).toBe(404);
   });
 
-  it('rejects a concurrent edit against a sequence already consumed by another edit', async () => {
+  it('merges concurrent disjoint changes and flags competing edits to the same cell', async () => {
     const endpoint = `${branchId}/${suppliesDay}`;
     const draft = (await call<DsrDetail>(endpoint, { action: 'open' })).data;
     const row = draft.form.rows?.find((item) => item.kind === 'supply');
@@ -328,8 +331,15 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
       call(endpoint, { action: 'exclude', sequence: draft.sequence, rowId: row?.id, reason: 'Race exclusion' }),
       call(endpoint, { action: 'manual', sequence: draft.sequence, section: 'OTHERS SUPPLIES', name: 'Race annotation', unit: 'pc', quantity: '1', reason: 'Race manual row' }, secondSupervisorToken),
     ]);
-    expect(parallel.map((result) => result.status).sort()).toEqual([200, 409]);
-    expect((await call<DsrDetail>(endpoint, { action: 'open' })).data.rowChanges).toHaveLength(1);
+    expect(parallel.map((result) => result.status).sort()).toEqual([200, 200]);
+    const latest = (await call<DsrDetail>(endpoint, { action: 'open' })).data;
+    expect(latest.rowChanges).toHaveLength(2);
+    const sameCell = await Promise.all([
+      call(endpoint, { action: 'correct', sequence: latest.sequence, fields: { gcash: '1' } }),
+      call(endpoint, { action: 'correct', sequence: latest.sequence, fields: { gcash: '2' } }, secondSupervisorToken),
+    ]);
+    expect(sameCell.map((result) => result.status).sort()).toEqual([200, 409]);
+    expect(sameCell.find((result) => result.status === 409)?.error?.code).toBe('DSR_UPDATE_CONFLICT');
   });
 
   it('reconciles the drawer once across shifts and separates channels, payments and expense funding', async () => {
@@ -383,9 +393,9 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(cashEdit.form.values).toMatchObject({ drawerCounted: '145.00', drawerVariance: '-5.00', cashOnHand: '245.00' });
     await prisma.expense.create({ data: { ...expenseBase, amount: 7 } });
     const review = (await call<DsrDetail>(endpoint, { action: 'check', sequence: cashEdit.sequence })).data;
-    expect(review.sourceReview?.fields.drawerExpected?.value).toBeNull();
-    expect(review.sourceReview?.fields.drawerCounted?.value).toBe('145.00');
-    expect(review.sourceReview?.notes).toContain('Cash reconciliation incomplete. At least one expense has unknown funding.');
+    expect(review.form.baseline.fields.drawerExpected?.value).toBeNull();
+    expect(review.form.baseline.fields.drawerCounted?.value).toBe('145.00');
+    expect(review.form.baseline.notes).toContain('Cash reconciliation incomplete. At least one expense has unknown funding.');
 
     const noCloseDate = '2026-11-14';
     expect((await drawerEvent({ ...cashIn, id: randomUUID(), occurred_at: `${noCloseDate}T03:00:00Z` })).status).toBe(200);
@@ -397,10 +407,8 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(noCloseFinal.form.finalizedAt).toBeTruthy();
   });
 
-  it('requires reasons, preserves reversals and keeps operational rows intact', async () => {
-    expect((await call(`${branchId}/${day}`, { action: 'correct', sequence: report.sequence, fields: { gcash: '80' }, reason: ' ' })).status).toBe(422);
-    expect((await call(`${branchId}/${day}`, { action: 'correct', sequence: report.sequence, fields: { totalSales: '80' }, reason: 'Attempt to edit a derived total' })).status).toBe(422);
-    await update({ action: 'correct', fields: { gcash: '80' }, reason: 'Verified against the synthetic receipt' });
+  it('records direct corrections with audit history and leaves operational rows intact', async () => {
+    await update({ action: 'correct', fields: { gcash: '80' } });
     expect(report.form.values.totalSales).toBe('144.00');
     expect(report.corrections.at(-1)).toMatchObject({ actorId: supervisorId, original: '75.00', previous: '75.00', value: '80.00', version: 1 });
     await update({ action: 'revert', field: 'gcash', reason: 'Synthetic correction reverted' });
@@ -410,10 +418,10 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(await prisma.transaction.findFirst({ where: { branchId, paymentMethod: 'gcash' }, select: { totalAmount: true } }).then((sale) => sale?.totalAmount.toFixed(2))).toBe('75.00');
   });
 
-  it('audits row edits and preserves conflicts through source acceptance and concurrent finalization', async () => {
+  it('audits row edits across source refresh and deduplicates concurrent finalization', async () => {
     const rowId = `expense.${expenseId}`;
     await update({ action: 'exclude', rowId, reason: 'Expense classification under review' });
-    expect(report.form.values.storeExpenses).toBe('0.00');
+    expect(report.form.values.storeExpenses).toBeNull();
     expect(report.form.recordedTotals?.storeExpenses).toBe('20.00');
     expect(await prisma.expense.findUnique({ where: { id: expenseId }, select: { amount: true } }).then((item) => item?.amount.toFixed(2))).toBe('20.00');
     await update({ action: 'restore', rowId, reason: 'Expense verified' });
@@ -429,9 +437,8 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(live.data.changes.edited.some((entry) => entry.id === expenseId)).toBe(true);
     await update({ action: 'finalize' });
     expect(report.form.finalizedAt).toBeNull();
-    expect(report.form.values.storeExpenses).toBe('22.00');
-    expect(report.sourceReview?.fields.storeExpenses?.value).toBe('26.00');
-    await update({ action: 'accept' });
+    expect(report.notice).toMatch(/Review the refreshed form/);
+    expect(report.form.baseline.fields.storeExpenses?.value).toBe('26.00');
     expect(report.form.values.storeExpenses).toBe('25.00');
     expect(report.form.recordedTotals?.storeExpenses).toBe('26.00');
     expect(report.form.rows?.some((row) => row.id === `expense.${late.id}`)).toBe(true);
@@ -443,7 +450,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(retries[1].data.form).toEqual(firstFinal);
     const saved = await prisma.dsrReport.findFirstOrThrow({ where: { branchId, businessDate: at(day) }, include: { events: true } });
     expect(saved.events.filter((event) => event.kind === 'finalized')).toHaveLength(1);
-    expect(saved.events.find((event) => event.kind === 'baseline')?.payload).toEqual(initial.baseline);
+    expect(saved.events.find((event) => event.kind === 'baseline')?.payload).toMatchObject({ fingerprint: initial.baseline.fingerprint });
     await expect(prisma.dsrReportEvent.deleteMany({ where: { reportId: saved.id, kind: 'finalized' } })).rejects.toThrow('DSR report events are immutable');
     expect(await prisma.inventoryStock.findFirst({ where: { branchId }, select: { quantityOnHand: true } }).then((stock) => stock?.quantityOnHand.toString())).toBe('500');
   });
@@ -508,10 +515,120 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     }
   }, 120_000);
 
+  it('freezes visible activity by stable row ID and exports blank, zero and signed entries consistently', async () => {
+    const date = '2026-11-10';
+    const endpoint = branchId + '/' + date;
+    const unit = await prisma.unitOfMeasure.findFirstOrThrow({ where: { name: 'Test kilograms' } });
+    const category = await prisma.inventoryCategory.findFirstOrThrow({ where: { code: 'RAW_MATERIAL' } });
+    const addItem = async (name: string) => {
+      const { id } = await prisma.inventoryItem.create({ data: { name, baseUnitId: unit.id, categoryId: category.id } });
+      await prisma.inventoryStock.create({ data: { branchId, inventoryItemId: id, quantityOnHand: 0 } });
+      return { inventoryItemId: id, id: ['stock', id, unit.id].join('.') };
+    };
+    const draftProduct = await prisma.product.create({ data: {
+      name: 'Flavored Fries', status: 'active', branchAvailability: { create: { branchId } },
+    } });
+    await prisma.productVariant.create({ data: {
+      productId: draftProduct.id, name: 'Blank catalog variant', sizeLabel: 'Fixture', basePrice: 19,
+    } });
+    const supply = await prisma.extraSupply.findFirstOrThrow({ where: { normalizedName: 'fixture cup' } });
+    await prisma.extraSupplyBranch.create({ data: { branchId, extraSupplyId: supply.id, normalizedName: supply.normalizedName, isActive: true } });
+    const [blank, zero, net, negative] = await Promise.all([
+      addItem('Blank stock fixture'), addItem('Actual zero fixture'), addItem('Net zero fixture'), addItem('Negative fixture'),
+    ]);
+    const movement = (inventoryItemId: string, hour: number, quantityChange: number, quantityBefore: number) => ({
+      inventoryItemId, branchId, unitId: unit.id, quantityChange, quantityBefore, quantityAfter: quantityBefore + quantityChange,
+      movementType: quantityChange >= 0 ? 'ADJUSTMENT_IN' as const : 'ADJUSTMENT_OUT' as const,
+      totalCost: Math.abs(quantityChange), createdAt: new Date(Date.UTC(2026, 10, 10, hour)),
+    });
+    await prisma.inventoryStockMovement.createMany({ data: [
+      movement(zero.inventoryItemId, 1, 0, 0), movement(net.inventoryItemId, 2, 3, 0),
+      movement(net.inventoryItemId, 3, -3, 3), movement(negative.inventoryItemId, 4, -4, 4),
+    ] });
+    let draft = (await call<DsrDetail>(endpoint, { action: 'open' })).data;
+    async function edit(action: object) {
+      const result = await call<DsrDetail>(endpoint, { ...action, sequence: draft.sequence });
+      expect(result.status, JSON.stringify(result.error)).toBe(200);
+      draft = result.data;
+    }
+    expect(draft.form.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ section: 'FLAVORED FRIES', name: 'Flavored Fries / Blank catalog variant', sourcePresent: false }),
+      expect.objectContaining({ section: 'OTHERS SUPPLIES', name: 'Fixture Cup', sourcePresent: false }),
+    ]));
+    expect(draft.form.rows?.find((row) => row.id === blank.id)?.sourcePresent).toBe(false);
+    expect(draft.form.values[blank.id + '.begin']).toBeNull();
+    expect(draft.form.values[zero.id + '.adjustments']).toBe('0.000');
+    expect(draft.form.values[net.id + '.adjustments']).toBe('0.000');
+    expect(draft.form.values[negative.id + '.adjustments']).toBe('-4.000');
+
+    await edit({ action: 'manual', section: 'RAW MATERIALS', name: 'Manual zero fixture', unit: 'pc' });
+    await edit({ action: 'manual', section: 'FLAVORINGS', name: 'Identity only fixture', unit: 'pc' });
+    const manual = draft.form.rows?.find((row) => row.name === 'Manual zero fixture');
+    const identity = draft.form.rows?.find((row) => row.name === 'Identity only fixture');
+    if (!manual || !identity) throw new Error('Both manual fixture rows should be present in the draft.');
+    await edit({ action: 'correct', fields: {
+      [manual.id + '.usage']: '0', [identity.id + '.usage']: '0', [zero.id + '.begin']: '0', totalSales: '0',
+    } });
+    await edit({ action: 'correct', fields: { [identity.id + '.usage']: null } });
+    await edit({ action: 'exclude', rowId: negative.id });
+    await edit({ action: 'restore', rowId: negative.id });
+    await edit({ action: 'finalize' });
+    const first = draft.form;
+    expect(first.finalizedAt).toBeTruthy();
+    expect(first.rows?.map((row) => row.id).sort()).toEqual([zero.id, net.id, negative.id, manual.id].sort());
+    expect(first.values).toMatchObject({ [manual.id + '.usage']: '0.000', [identity.id + '.usage']: null, totalSales: '0.00' });
+    expect(first.calculatedTotals?.totalSales).toBeNull();
+    expect(draft.corrections).toEqual(expect.arrayContaining([expect.objectContaining({
+      field: 'totalSales', original: null, calculated: null, value: '0.00', override: true, actorId: supervisorId,
+    })]));
+
+    async function download(version: number, kind: 'pdf' | 'csv') {
+      const response = await fetch(base + '/api/dsr/' + endpoint + '/versions/' + version + '/' + kind, { headers: { Authorization: 'Bearer ' + adminToken } });
+      expect(response.status).toBe(200);
+      return Buffer.from(await response.arrayBuffer());
+    }
+    const pdf = await download(1, 'pdf');
+    for (const content of [pdfText(pdf), (await download(1, 'csv')).toString()]) {
+      expect(content).toContain('Actual zero fixture');
+      expect(content).toContain('Net zero fixture');
+      expect(content).toContain('Manual zero fixture');
+      expect(content).toContain('-4.000');
+      expect(content).not.toMatch(/Blank stock fixture|Identity only fixture|FLAVORINGS|Blank catalog variant|Fixture Cup/);
+    }
+    await prisma.inventoryStockMovement.create({ data: movement(blank.inventoryItemId, 5, 1, 0) });
+    expect((await call<DsrDetail>(endpoint, { action: 'open' })).data.form).toEqual(first);
+    await edit({ action: 'revise' });
+    expect(draft.form.rows?.some((row) => row.id === blank.id && row.sourcePresent)).toBe(true);
+    expect(draft.form.values[manual.id + '.usage']).toBe('0.000');
+    await edit({ action: 'finalize' });
+    expect(draft.form.version).toBe(2);
+    expect((await call<DsrForm>(endpoint + '/versions/1', undefined, adminToken)).data).toEqual(first);
+    expect(pdfText(await download(2, 'pdf'))).toContain('Blank stock fixture');
+    expect(await prisma.inventoryStockMovement.count({ where: { inventoryItemId: { in: [zero.inventoryItemId, net.inventoryItemId, negative.inventoryItemId, blank.inventoryItemId] } } })).toBe(5);
+
+    const emptyEndpoint = branchId + '/2026-11-09';
+    const empty = (await call<DsrDetail>(emptyEndpoint, { action: 'open' })).data;
+    const finalized = (await call<DsrDetail>(emptyEndpoint, { action: 'finalize', sequence: empty.sequence })).data;
+    expect(finalized.form.snapshot?.fields).toEqual([]);
+    const emptyPdfResponse = await fetch(base + '/api/dsr/' + emptyEndpoint + '/versions/1/pdf', { headers: { Authorization: 'Bearer ' + adminToken } });
+    expect(emptyPdfResponse.status).toBe(200);
+    const emptyPdf = Buffer.from(await emptyPdfResponse.arrayBuffer());
+    expect(pdfText(emptyPdf)).toContain('No reported activity');
+    expect([...emptyPdf.toString('latin1').matchAll(/\/Type\s*\/Page\b/g)]).toHaveLength(1);
+    if (evidenceDir) {
+      await mkdir(evidenceDir, { recursive: true });
+      await writeFile(path.join(evidenceDir, 'compact-zero-and-signed.pdf'), pdf);
+      await writeFile(path.join(evidenceDir, 'compact-empty.pdf'), emptyPdf);
+    }
+  }, 120_000);
+
   it('serves an older finalized version with its original calculation policy', async () => {
     const businessDate = '2026-10-03';
     const original: DsrForm = { ...firstFinal, baseline: { ...firstFinal.baseline, businessDate } };
     delete original.baseline.calculationPolicyVersion;
+    delete original.baseline.paper;
+    delete original.snapshot;
+    delete original.calculatedTotals;
     const stored = await prisma.dsrReport.create({ data: { branchId, businessDate: at(businessDate), events: { create: [
       { sequence: 1, version: 1, kind: 'baseline', actorId: supervisorId, actorName: 'Sam Fixture', payload: original.baseline as unknown as Prisma.InputJsonValue },
       { sequence: 2, version: 1, kind: 'finalized', actorId: supervisorId, actorName: 'Sam Fixture',
@@ -519,6 +636,20 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     ] } } });
     expect(stored.id).toBeTruthy();
     expect((await call<DsrForm>(`${branchId}/${businessDate}/versions/1`, undefined, adminToken)).data).toEqual(original);
+    const endpoint = branchId + '/' + businessDate;
+    const legacyRead = await call<DsrForm>(endpoint + '/versions/1', undefined, adminToken, true);
+    expect(legacyRead.data).toEqual(original);
+    const legacyOpen = await call<DsrDetail>(endpoint, { action: 'open' }, supervisorToken, true);
+    expect(legacyOpen.data.form).toEqual(original);
+    const legacyWrite = await call(endpoint, { action: 'revise', sequence: 2 }, supervisorToken, true);
+    expect(legacyWrite).toMatchObject({ status: 409, error: { code: 'DSR_WEB_UPGRADE_REQUIRED' } });
+    const compactRead = await call(branchId + '/' + day + '/versions/1', undefined, adminToken, true);
+    expect(compactRead).toMatchObject({ status: 409, error: { code: 'DSR_WEB_UPGRADE_REQUIRED' } });
+    const blockedOpen = await call(branchId + '/2026-10-04', { action: 'open' }, supervisorToken, true);
+    expect(blockedOpen.status).toBe(409);
+    expect(await prisma.dsrReport.count({ where: { branchId, businessDate: at('2026-10-04') } })).toBe(0);
+    expect(await prisma.dsrReportEvent.count({ where: { reportId: stored.id } })).toBe(2);
+
     const pdf = await fetch(`${base}/api/dsr/${branchId}/${businessDate}/versions/1/pdf`, { headers: { Authorization: `Bearer ${adminToken}` } });
     expect(pdf.status).toBe(200);
     const content = pdfText(Buffer.from(await pdf.arrayBuffer()));
@@ -612,48 +743,76 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dateButton.click();
         const dialog = page.getByRole('dialog');
         const summary = dialog.getByRole('table', { name: 'Sales and expenses summary' });
-        await dialog.getByRole('button', { name: 'Start new version' }).click();
-        await dialog.getByLabel('Report field').selectOption('gcash');
-        await dialog.getByLabel('Corrected value').fill('215.50');
-        await dialog.getByLabel('Correction reason').fill('Verified with the synthetic collection worksheet.');
-        await dialog.getByRole('button', { name: 'Save correction' }).click();
-        await summary.getByText('279.50', { exact: true }).waitFor();
+        const captureDirectory = evidenceDir;
+        async function requestPdf(version: number, button: string) {
+          const matches = (response: { url: () => string }) => response.url().endsWith('/versions/' + version + '/pdf');
+          const request = async () => (await Promise.all([
+            page.waitForResponse(matches), dialog.getByRole('button', { name: button, exact: true }).click(),
+          ]))[0];
+          const response = await request();
+          return response.status() === 503 ? request() : response;
+        }
+
+        async function downloadPdf(version: number, filename: string) {
+          const event = page.waitForEvent('download', { timeout: 85_000 }).catch(() => null);
+          const response = await requestPdf(version, 'Download PDF');
+          expect(response.status()).toBe(200);
+          const download = await event;
+          if (!download) throw new Error('The browser did not download ' + filename);
+          const target = path.join(captureDirectory, filename);
+          await download.saveAs(target);
+          return pdfText(await readFile(target));
+        }
+        await dialog.getByRole('button', { name: 'Start revision' }).click();
+        const gcash = dialog.getByRole('textbox', { name: 'GCash collections', exact: true }).first();
+        await gcash.click();
+        await gcash.press('Control+a');
+        await gcash.pressSequentially('215.50');
+        await expect.poll(() => gcash.inputValue()).toBe('215.50');
+        await dialog.getByRole('button', { name: 'Save edits' }).click();
+        await expect.poll(() => summary.locator('[data-dsr-cell="totalSales"]').inputValue()).toBe('279.50');
+        expect(await dialog.getByText('Report-only corrections', { exact: true }).count()).toBe(0);
+
         const browserExpense = await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'miscellaneous', amount: 4, incurredAt: at(`${day}T12:00:00Z`) } });
         await prisma.expense.update({ where: { id: expenseId }, data: { amount: 24 } });
-        await dialog.getByRole('button', { name: 'Check for source changes' }).click();
-        await dialog.getByText('Source changes require review').waitFor();
-        await dialog.getByText('Applied correction 22.00', { exact: false }).waitFor();
-        await dialog.locator('details').filter({ hasText: 'Source changes require review' }).screenshot({ path: path.join(evidenceDir, 'source-conflict.png') });
-        await dialog.getByRole('button', { name: 'Accept reviewed sources' }).click();
-        await dialog.getByLabel('Report row').selectOption(`expense.${browserExpense.id}`);
-        await dialog.getByLabel('Row change reason').fill('Synthetic exclusion example');
-        await dialog.getByRole('button', { name: 'Exclude from DSR' }).click();
-        await dialog.getByText('Show Excluded Rows (1)').waitFor();
-        await dialog.getByLabel('Report row').selectOption(`expense.${browserExpense.id}`);
-        await dialog.getByLabel('Row change reason').fill('Synthetic restoration example');
-        await dialog.getByRole('button', { name: 'Restore row' }).click();
-        await dialog.getByText('Show Excluded Rows (1)').waitFor({ state: 'detached' });
-        await dialog.getByText('Add manual report-only row').click();
+        await dialog.getByRole('button', { name: 'Refresh source activity' }).click();
+        const expense = dialog.locator('[data-dsr-cell="expense.' + browserExpense.id + '.amount"]');
+        await expense.waitFor();
+        expect(await dialog.locator('[data-dsr-cell="expense.' + expenseId + '.amount"]').inputValue()).toBe('22.00');
+        await expense.locator('xpath=../..').getByRole('button', { name: /Exclude/ }).click();
+        await dialog.getByText('Excluded rows (1)').click();
+        await dialog.getByRole('button', { name: /Restore miscellaneous/ }).click();
+        await expense.waitFor();
+        await dialog.getByRole('button', { name: 'Add row to OTHERS SUPPLIES' }).click();
         await dialog.getByLabel('Particular', { exact: true }).fill('Fixture manual annotation');
         await dialog.getByLabel('Unit', { exact: true }).fill('pc');
-        await dialog.getByLabel('Reported quantity').fill('2');
-        await dialog.getByLabel('Manual row reason').fill('Synthetic adjustment');
         await dialog.getByRole('button', { name: 'Add manual row' }).click();
-        await dialog.getByRole('region', { name: 'Scrollable DSR paper form' }).getByText('Fixture manual annotation', { exact: false }).waitFor();
+        await dialog.getByRole('textbox', { name: 'Fixture manual annotation quantity' }).fill('0');
+        await dialog.getByRole('button', { name: 'Save edits' }).click();
+        await dialog.getByRole('button', { name: 'Finalize Version 3' }).waitFor();
+        await expect.poll(() => dialog.getByRole('button', { name: 'Finalize Version 3' }).isEnabled()).toBe(true);
         await dialog.evaluate((element) => Reflect.set(element, 'scrollTop', 0));
         await dialog.screenshot({ path: path.join(evidenceDir, 'report-modal-draft.png') });
-        await dialog.getByRole('button', { name: 'Finalize version 3' }).click();
+        await dialog.getByRole('button', { name: 'Finalize Version 3' }).click();
         await dialog.getByText('Finalized · Version 3', { exact: true }).last().waitFor();
         await dialog.screenshot({ path: path.join(evidenceDir, 'report-modal-finalized.png') });
-        const file = page.waitForEvent('download');
-        await dialog.getByRole('button', { name: 'Download PDF' }).click();
-        const pdfPath = path.join(evidenceDir, 'sample-finalized-dsr.pdf');
-        await (await file).saveAs(pdfPath);
-        const content = pdfText(await readFile(pdfPath));
+        const content = await downloadPdf(3, 'sample-finalized-dsr.pdf');
         expect(content).toContain('279.50');
         expect(content).toContain('1220.25');
         expect(content).toContain('Calculation policy 2');
         expect(content).toContain('Prepared by');
+        await page.evaluate(`(() => {
+          const open = window.open;
+          window.open = (...args) => {
+            const popup = open.apply(window, args);
+            document.documentElement.dataset.dsrPrintOpened = String(Boolean(popup));
+            return popup;
+          };
+        })()`);
+        const printResponse = await requestPdf(3, 'Open / print PDF');
+        expect(printResponse.ok()).toBe(true);
+        expect(pdfText(await printResponse.body())).toBe(content);
+        expect(await page.locator('html').getAttribute('data-dsr-print-opened')).toBe('true');
         const csvDownload = page.waitForEvent('download');
         await dialog.getByRole('button', { name: 'Download CSV' }).click();
         const csvPath = path.join(evidenceDir, 'sample-finalized-dsr.csv');
@@ -661,8 +820,15 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         const csvText = await readFile(csvPath, 'utf8');
         expect(csvText).toContain('279.50');
         expect(csvText).toContain('1220.25');
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await dateButton.click();
+        await dialog.getByText('Finalized · Version 3', { exact: true }).last().waitFor();
+        await dialog.getByLabel('Report version').selectOption('2');
+        await summary.getByText('841.11', { exact: true }).waitFor();
+        expect(await downloadPdf(2, 'version-2.pdf')).toContain('841.11');
         await dialog.getByLabel('Report version').selectOption('1');
         await summary.getByText('139.00', { exact: true }).waitFor();
+        expect(await downloadPdf(1, 'version-1.pdf')).toContain('139.00');
         const region = dialog.getByRole('region', { name: 'Scrollable DSR paper form' });
         for (const { width, height, capture } of [
           { width: 1280, height: 650, capture: 'short-desktop-modal.png' },
@@ -683,11 +849,33 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         const reconciliation = dialog.getByRole('table', { name: /^Fries Base \(/ });
         await reconciliation.getByRole('row', { name: 'Ending 14.000' }).waitFor();
         await reconciliation.screenshot({ path: path.join(evidenceDir, 'stock-reconciliation.png') });
-        const stockPdf = page.waitForEvent('download');
-        await dialog.getByRole('button', { name: 'Download PDF' }).click();
-        const stockPdfPath = path.join(evidenceDir, 'stock-reconciliation.pdf');
-        await (await stockPdf).saveAs(stockPdfPath);
-        expect(pdfText(await readFile(stockPdfPath))).toContain('14.000');
+        expect(await downloadPdf(1, 'stock-reconciliation.pdf')).toContain('14.000');
+
+        const mobile = await browser.newPage({
+          viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+          storageState: await page.context().storageState(),
+        });
+        try {
+          mobile.setDefaultTimeout(45_000);
+          await mobile.goto(webUrl + '/supervisor/reports/dsr', { waitUntil: 'domcontentloaded' });
+          await mobile.getByLabel('Business date').fill('2026-11-09');
+          await mobile.getByRole('button', { name: /2026-11-09/ }).tap();
+          const mobileReport = mobile.getByRole('dialog');
+          await mobileReport.getByRole('button', { name: 'Start revision' }).tap();
+          const mobileCash = mobileReport.getByRole('textbox', { name: 'Cash collections', exact: true }).first();
+          await mobileCash.tap();
+          expect(await mobileCash.evaluate((element) => Reflect.get(Reflect.get(element, 'ownerDocument'), 'activeElement') === element)).toBe(true);
+          await mobileCash.fill('0');
+          await mobileReport.screenshot({ path: path.join(evidenceDir, 'phone-editing.png') });
+          await mobileReport.getByRole('button', { name: 'Save edits' }).tap();
+          await mobileReport.getByRole('button', { name: 'Finalize Version 2' }).tap();
+          await mobileReport.getByText('Finalized · Version 2', { exact: true }).last().waitFor();
+          const mobileCashRow = mobileReport.getByRole('table', { name: 'Sales and collections (PHP)', exact: true })
+            .getByRole('row').filter({ has: mobile.getByRole('rowheader', { name: 'Cash', exact: true }) });
+          expect(await mobileCashRow.getByRole('cell').textContent()).toMatch(/^0\s*\*?$/);
+        } finally {
+          await mobile.close();
+        }
 
         const admin = await browser.newPage({ viewport: { width: 1440, height: 1250 } });
         const adminDevice = randomUUID();
@@ -700,8 +888,21 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await admin.getByRole('button', { name: 'Current finalized · v3' }).click();
         const adminReport = admin.getByRole('dialog');
         await adminReport.getByRole('table', { name: 'Sales and expenses summary' }).getByText('279.50', { exact: true }).waitFor();
-        expect(await adminReport.getByRole('button', { name: /Finalize version|Start new version/ }).count()).toBe(0);
+        expect(await adminReport.getByRole('button', { name: /Finalize Version|Start revision/ }).count()).toBe(0);
         await adminReport.screenshot({ path: path.join(evidenceDir, 'admin-finalized.png') });
+
+        // The old API only has the legacy POST path and sends this 404 for worksheet requests.
+        await page.route('**/api/dsr/**/2026-10-03/paper', (route) => route.fulfill({
+          status: 404, json: { data: null, error: { code: 'NOT_FOUND' }, meta: null },
+        }));
+        await page.goto(webUrl + '/supervisor/reports/dsr', { waitUntil: 'domcontentloaded' });
+        await page.getByLabel('Business date').fill('2026-10-03');
+        await page.getByRole('button', { name: /2026-10-03/ }).click();
+        const compatibleReport = page.getByRole('dialog');
+        await compatibleReport.getByText('Editing becomes available after the worksheet API update.').waitFor();
+        await compatibleReport.getByRole('rowheader', { name: 'Cash On Hand', exact: true }).waitFor();
+        expect(await compatibleReport.getByRole('button', { name: /Start revision|Finalize Version|Save edits/ }).count()).toBe(0);
+
       } finally {
         await browser.close();
       }

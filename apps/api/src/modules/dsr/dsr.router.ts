@@ -15,6 +15,9 @@ const branch = z.object({ branchId: z.uuid() });
 const day = branch.extend({ date });
 const version = day.extend({ version: z.coerce.number().int().positive().max(2147483647) });
 const response = (data: unknown) => ({ data, error: null, meta: null });
+const refreshWorksheet = () => new ReportError(
+  'DSR_WEB_UPGRADE_REQUIRED', 'Reload this POS tab once the worksheet update is available.', 409,
+);
 
 function actor(req: Request) {
   if (!req.user) throw new ReportError('TOKEN_MISSING', 'Sign in to access this report.', 401);
@@ -44,14 +47,25 @@ router.get('/:branchId/:date/source-status', supervisorOnly, async (req, res) =>
   res.json(response(await dsrService.sourceStatus(params.branchId, params.date, actor(req))));
 });
 
+// Older tabs may reopen historical finalizations. All worksheet writes use the new route.
 router.post('/:branchId/:date', supervisorOnly, async (req, res) => {
+  const params = day.parse(req.params);
+  if (req.body?.action !== 'open') throw refreshWorksheet();
+  const historical = await dsrService.readHistoricalFinalization(params.branchId, params.date, actor(req));
+  if (!historical) throw refreshWorksheet();
+  res.json(response(historical));
+});
+
+router.post('/:branchId/:date/paper', supervisorOnly, async (req, res) => {
   const params = day.parse(req.params);
   res.json(response(await dsrService.mutate(params.branchId, params.date, actor(req), dsrAction.parse(req.body))));
 });
 
 router.get('/:branchId/:date/versions/:version', async (req, res) => {
   const params = version.parse(req.params);
-  res.json(response(await dsrService.version(params.branchId, params.date, params.version, actor(req))));
+  const snapshot = await dsrService.version(params.branchId, params.date, params.version, actor(req));
+  if (snapshot.snapshot && req.query.format !== 'paper') throw refreshWorksheet();
+  res.json(response(snapshot));
 });
 
 router.get('/:branchId/:date/versions/:version/pdf', cancelPdfWhenClientLeaves, async (req, res) => {

@@ -9,6 +9,13 @@ const negative = new Set<Component>(['transferOut', 'otherPullouts', 'salesUsage
 const signed = new Set<Component>(['adjustments', 'reversals', 'other']);
 const reportInputs = new Set<string>(['begin', ...stockComponents]);
 
+export function stockFields(row: DsrRow): Record<string, DsrField> {
+  return Object.fromEntries([...DSR_STOCK_METRICS, ['usage', 'Usage']].map(([key, label]) => [
+    `${row.id}.${key}`, { label: `${row.name} / ${label}`, value: null,
+      edit: reportInputs.has(key) ? 'quantity' : undefined },
+  ]));
+}
+
 export const dsrMovementSelect = {
   id: true, inventoryItemId: true, inventoryItem: { select: { name: true, baseUnit: { select: { id: true, code: true } }, category: { select: { code: true } } } },
   unitId: true, unit: { select: { code: true } }, quantityChange: true, movementType: true, referenceType: true, referenceId: true,
@@ -47,9 +54,12 @@ function component(row: Movement): Component {
   }
 }
 
-export function deriveStock(values: Record<string, string | null>, id: string) {
+export function deriveStock(values: Record<string, string | null>, id: string, knownAbsent: ReadonlySet<string> = new Set()) {
   const calculate = (key: string, parts: [string, number][]) => {
-    const operands = parts.map(([field, sign]) => ({ value: values[`${id}.${field}`], sign }));
+    const operands = parts.map(([field, sign]) => {
+      const key = `${id}.${field}`;
+      return { value: values[key] ?? (knownAbsent.has(key) ? '0' : null), sign };
+    });
     values[`${id}.${key}`] = operands.some(({ value }) => value == null) ? null : operands.reduce(
       (total, { value, sign }) => total.plus(new Decimal(value ?? '0').times(sign)), new Decimal(0)).toFixed(3);
   };
@@ -88,7 +98,7 @@ export async function compileStock(tx: Prisma.TransactionClient, movements: Move
     const { name, baseUnit, category } = first.inventoryItem;
     const id = `stock.${itemId}.${baseUnit.id}`;
     const section = sections.get(category?.code ?? '') ?? 'UNMAPPED';
-    rows.push({ id, section, name, unit: baseUnit.code, unitId: baseUnit.id, kind: 'stock' });
+    rows.push({ id, section, name, unit: baseUnit.code, unitId: baseUnit.id, kind: 'stock', sourcePresent: true });
     const currentAnchors = opening.get(itemId) ?? [];
     const normalize = async (row: Movement) => {
       if (!row.unitId) throw new UnitConversionError('MISSING_LEDGER_UNIT', 'A ledger movement has no unit.');
@@ -156,10 +166,17 @@ export async function compileStock(tx: Prisma.TransactionClient, movements: Move
       for (const [key] of DSR_STOCK_METRICS) if (key !== 'inventoryCost') values[`${id}.${key}`] = null;
       values[`${id}.usage`] = null;
     }
+    const present = new Set(records.map(component));
+    const absent = new Set(valid && derivedEnd != null && end?.eq(derivedEnd) ? stockComponents.filter((key) => !present.has(key)) : []);
+    const noPullout = absent.has('transferOut') && absent.has('otherPullouts');
+    const noUsage = absent.has('salesUsage') && absent.has('supplyUsage');
     for (const [key, label] of [...DSR_STOCK_METRICS, ['usage', 'Usage']] as const) {
-      const value = values[`${id}.${key}`] ?? null;
+      const knownAbsent = absent.has(key as Component) || (key === 'pullout' && noPullout) || (key === 'usage' && noUsage);
+      const value = knownAbsent ? null : values[`${id}.${key}`] ?? null;
       fields[`${id}.${key}`] = { label: `${name} · ${label}`, value,
-        edit: value !== null && reportInputs.has(key) ? 'quantity' : undefined,
+        edit: reportInputs.has(key) ? 'quantity' : undefined,
+        ...(knownAbsent ? { knownAbsent: true as const } : {}),
+        sourcePresent: present.has(key as Component) || key === 'inventoryCost',
         note: value !== null ? undefined : key === 'inventoryCost' ? 'Historical cost was not captured for every movement.' : 'The historical ledger could not be verified.' };
     }
   }

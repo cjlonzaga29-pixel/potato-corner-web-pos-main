@@ -1,7 +1,7 @@
 import { Prisma, type DsrReportEvent } from '@prisma/client';
 import { z } from 'zod';
 import {
-  DSR_DENOMINATIONS, DSR_SECTIONS, ROLES, compareDsrEvidence, dsrOverrideType, type DsrBaseline, type DsrCorrection, type DsrDetail,
+  DSR_DENOMINATIONS, DSR_SECTIONS, ROLES, compareDsrEvidence, dsrOverrideType, dsrSameCellValue, type DsrBaseline, type DsrCorrection, type DsrDetail,
   type DsrField, type DsrForm, type DsrRow, type DsrRowChange, type JwtPayload,
 } from '@potato-corner/shared';
 import { prisma } from '../../lib/prisma.js';
@@ -160,7 +160,8 @@ function draftForm(state: ReturnType<typeof reduceReport>, preparedBy: string): 
     calculatedTotals[key] = calculated;
     recordedTotals[key] = recorded;
     const entry = state.active.get(key);
-    values[key] = entry?.override ? entry.value : calculated;
+    // Legacy Usage corrections predating the ledger mapping were direct inputs.
+    values[key] = entry && (entry.override || key.startsWith('legacy.') && key.endsWith('.usage')) ? entry.value : calculated;
   };
   const fieldsByRow = new Map<string, string[]>();
   for (const key of Object.keys(fields)) {
@@ -176,11 +177,17 @@ function draftForm(state: ReturnType<typeof reduceReport>, preparedBy: string): 
       const untouched = (metrics: string[]) => metrics.every((metric) => knownAbsent.has(`${row.id}.${metric}`));
       const blankPullout = untouched(['transferOut', 'otherPullouts']);
       const blankUsage = untouched(['salesUsage', 'supplyUsage']);
-      deriveStock(values, row.id, knownAbsent);
+      knownAbsent.delete(row.id + '.pullout');
+      knownAbsent.delete(row.id + '.usage');
+      const overrides = Object.fromEntries([...state.active].filter(([, entry]) => entry.override).map(([key, entry]) => [key, entry.value]));
+      deriveStock(values, row.id, knownAbsent, overrides);
+      if (fields[row.id + '.ending']?.unreconciled) values[row.id + '.ending'] = null;
       for (const [metric, blank] of [['pullout', blankPullout], ['usage', blankUsage]] as const) {
         const key = `${row.id}.${metric}`;
-        if (blank) values[key] = null;
-        else knownAbsent.delete(key);
+        if (blank) {
+          values[key] = null;
+          knownAbsent.add(key);
+        }
       }
       for (const metric of ['pullout', 'usage', 'total', 'ending']) {
         const key = `${row.id}.${metric}`;
@@ -205,7 +212,7 @@ function draftForm(state: ReturnType<typeof reduceReport>, preparedBy: string): 
   const populated = included.filter((row) => row.sourcePresent || fieldsByRow.get(row.id)?.some((key) => values[key] != null));
   const classified = (kind: DsrRow['kind'], reported = true) => (reported ? populated : baseline.rows)
     .filter((row) => (reported || row.sourcePresent !== false) && (row.kind === kind || (kind === 'expense' && row.section === 'EXPENSES')));
-  const supplyPayments = classified('supply').filter((row) => row.supplyKind !== 'free' || state.active.has(`${row.id}.amount`));
+  const supplyPayments = classified('supply').filter((row) => row.supplyKind !== 'free');
   const recordedSupply = amounts(classified('supply', false).filter((row) => row.supplyKind === 'paid'), sourceValues);
   setTotal('storeExpenses', amounts(classified('expense'), values));
   setTotal('productGross', amounts(classified('sale'), values), amounts(classified('sale', false), sourceValues));
@@ -290,9 +297,11 @@ function normalizeCorrection(field: string, metadata: DsrField, value: string): 
     if (!match || (match[1] && !z.iso.date().safeParse(match[1]).success)) throw invalid();
     return value;
   }
-  const valid = metadata.edit === 'count' ? /^\d{1,8}$/ : metadata.edit === 'money' ? /^-?\d{1,10}(\.\d{1,2})?$/ : /^-?\d{1,7}(\.\d{1,3})?$/;
+  const stockUnitCost = /^(stock|legacy)\..+\.price$/.test(field);
+  const valid = stockUnitCost ? /^\d{1,10}(\.\d{1,4})?$/ : metadata.edit === 'count' ? /^\d{1,8}$/
+    : metadata.edit === 'money' ? /^-?\d{1,10}(\.\d{1,2})?$/ : /^-?\d{1,7}(\.\d{1,3})?$/;
   if (!valid.test(value)) throw invalid();
-  return new Prisma.Decimal(value).toFixed(metadata.edit === 'count' ? 0 : metadata.edit === 'money' ? 2 : 3);
+  return new Prisma.Decimal(value).toFixed(stockUnitCost ? 4 : metadata.edit === 'count' ? 0 : metadata.edit === 'money' ? 2 : 3);
 }
 
 function getChanges(action: Extract<Action, { action: 'correct' | 'revert' }>, state: ReturnType<typeof reduceReport>): Change[] {
@@ -302,7 +311,10 @@ function getChanges(action: Extract<Action, { action: 'correct' | 'revert' }>, s
     const old = state.active.get(action.field);
     if (!old) return [];
     const original = form.baseline.fields[action.field]?.value ?? form.recordedTotals?.[action.field] ?? null;
-    return [{ field: action.field, label: old.label, previous: old.value, original, value: original, reason, reverted: true,
+    const active = new Map(state.active);
+    active.delete(action.field);
+    const restored = draftForm({ ...state, active }, state.last.actorName).values[action.field] ?? null;
+    return [{ field: action.field, label: old.label, previous: old.value, original, value: restored, reason, reverted: true,
       ...(old.override ? { override: true, calculated: form.calculatedTotals?.[action.field] ?? null } : {}) }];
   }
   const changes: Change[] = Object.entries(action.fields).flatMap(([field, input]) => {
@@ -313,12 +325,12 @@ function getChanges(action: Extract<Action, { action: 'correct' | 'revert' }>, s
       throw new ReportError('DSR_FIELD_READ_ONLY', 'This cell is unavailable for editing. Refresh the report and check the row.', 422);
     }
     const label = metadata?.label ?? field.replace(/([a-z])([A-Z])/g, '$1 $2');
+    const previous = form.values[field] ?? null;
+    if (dsrSameCellValue(input ?? '', previous, edit)) return [];
     const value = input ? normalizeCorrection(field, { label, value: null, edit }, input) : null;
-    if (value != null && field.startsWith('stock.') && !/\.(adjustments|reversals|other|ending)$/.test(field) && new Prisma.Decimal(value).lt(0)) {
+    if (value != null && /^(stock|legacy)\./.test(field) && !/\.(adjustments|reversals|other|ending|amount)$/.test(field) && new Prisma.Decimal(value).lt(0)) {
       throw new ReportError('INVALID_DSR_VALUE', `${label} cannot be negative.`, 422);
     }
-    const previous = form.values[field] ?? null;
-    if (previous === value || (value != null && previous != null && edit !== 'text' && new Prisma.Decimal(value).eq(previous))) return [];
     const original = overrideType ? form.recordedTotals?.[field] ?? null : state.baseline.fields[field]?.value ?? null;
     const reverted = value == null && (overrideType != null || metadata?.value == null);
     return [{ field, label, original, previous, value, reason, reverted,
@@ -331,7 +343,10 @@ function getChanges(action: Extract<Action, { action: 'correct' | 'revert' }>, s
       else active.set(entry.field, entry);
     }
     const projected = draftForm({ ...state, active }, state.last.actorName);
-    for (const entry of changes) if (entry.override) entry.calculated = projected.calculatedTotals?.[entry.field] ?? null;
+    for (const entry of changes) if (entry.override) {
+      entry.calculated = projected.calculatedTotals?.[entry.field] ?? null;
+      if (entry.reverted) entry.value = projected.values[entry.field] ?? null;
+    }
   }
   return changes;
 }

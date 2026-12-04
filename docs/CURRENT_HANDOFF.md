@@ -1,5 +1,18 @@
 # Current Handoff
 
+## DSR automatic stock and compact paper follow-up
+
+Local work continues on feature/supervisor-dsr from 2b68a3b24. Category-code-only matching sent recognized inventory categories to Unmapped. Legacy movement rows exposed only signed usage. Canonical reconciliation blanked all metrics after a balance-chain failure, including independently supported movement quantities. Equal-time zero movements could make the former greedy chain ambiguous. The compiler now maps recognized category names and approved branch mappings, compiles legacy stock fields, checks equal-time balance endpoints and preserves supported quantities across balance gaps.
+
+Sale rows retain product, variant and historical-price identity. Blank catalog placeholders are skipped when the same variant or supply version has actual activity. Expenses use every non-deleted branch record in the Manila incurred-date window, including other Supervisors and newly introduced types, with their recorded descriptions. Queries use direct unpaginated source reads.
+
+Editable styling previously highlighted pending text and numeric formatting differences. The UI now keeps typing stable, compares decimal values before saving and highlights saved corrections only. The API also treats formatting-only inputs as no-ops. Audit history remains outside the paper. Stock transfers appear as labeled Transfer in values under Del. The paper omits analytical appendices, trailing item breakdowns, diagnostics and correction markers. Saved report data and the CSV evidence schema remain available.
+
+Policy 3 requires no migration or backfill. Existing finalized snapshots retain their saved policy, values and inclusion decisions. Their visual rendering uses the compact paper. Draft refresh and explicit revisions use policy 3. Unknown categories remain Unclassified Items. Missing balance, conversion or historical cost evidence stays blank. U. Price uses a shared historical movement cost rate and Amount uses signed movement cost. Neither substitutes a current cost.
+
+Application commit 2df1c7080 passed the production Webpack build, API compile and typecheck. Final DSR API/Edge browser workflow passed 14/14, related API suites passed 174 tests and relevant web regressions passed 90/90. Scoped lint passed. Paper, empty and three-page expense PDFs were inspected visually. Failures and fixes are recorded in the [runbook](runbooks/supervisor-dsr.md#december-4-automatic-stock-and-compact-paper-verification). [Synthetic evidence](runbooks/supervisor-dsr-autofill-evidence/README.md). Production was not accessed. Nothing was pushed, merged or deployed.
+
+
 ## Supervisor DSR editable worksheet
 
 The local feature/supervisor-dsr branch adds in-cell report editing and compact saved versions. Supervisors save worksheet values without changing business records, refresh a Manila-date draft, and explicitly start revisions of finalized versions. Admin remains read-only. Finalized screens, PDF and CSV share the saved row and section inclusion. PDF printing uses the same PDF. Existing snapshots retain their calculation policy and presentation. No schema change or data backfill is required. Roll out the compatible API and web reader together. [Supervisor DSR runbook](runbooks/supervisor-dsr.md), [worksheet verification](runbooks/supervisor-dsr-paper-evidence/README.md)

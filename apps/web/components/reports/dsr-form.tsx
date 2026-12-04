@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SUMMARY, DSR_SALES_ACTIVITY, DSR_TOTAL_SUMMARY, dsrComparison, dsrDisplay, dsrFormValue, dsrOverrideType, dsrPolicyRows, dsrRowDetail, type DsrForm, type DsrRow, type DsrSection } from '@potato-corner/shared';
+import { DSR_COLUMNS, DSR_DENOMINATIONS, DSR_SECTIONS, DSR_SALES_ACTIVITY, dsrFormValue, dsrOverrideType, dsrPaperSummary, dsrRowDetail, dsrSectionLabel, dsrTransferKey, type DsrForm, type DsrRow, type DsrSection } from '@potato-corner/shared';
 
 const cell = 'border border-[#a1aca2] px-1.5 py-1 align-middle';
 const band = `${cell} bg-[#e7eee7] text-center font-semibold tracking-wide`;
@@ -10,6 +10,7 @@ interface PaperEditor {
   saving: boolean;
   edits: Record<string, string>;
   change: (key: string, value: string) => void;
+  finish: (key: string) => void;
   rowAction: (action: 'exclude' | 'restore', rowId: string) => void;
   addRow: (section: DsrSection | 'EXPENSES', name: string, unit: string) => Promise<boolean>;
 }
@@ -22,7 +23,7 @@ function AddRow({ section, editor }: { section: DsrSection | 'EXPENSES'; editor:
     if (await editor.addRow(section, String(data.get('particular')), String(data.get('unit')))) setOpen(false);
   }
   if (!open) return <button type="button" className="min-h-8 px-2 font-medium underline" disabled={editor.busy}
-    onClick={() => setOpen(true)}>Add row<span className="sr-only"> to {section}</span></button>;
+    onClick={() => setOpen(true)}>Add row<span className="sr-only"> to {dsrSectionLabel(section)}</span></button>;
   return <form className="flex items-center gap-2" onSubmit={(event) => void submit(event)}>
     <input autoFocus required name="particular" maxLength={100} aria-label="Particular" placeholder="Particular" className="h-8 rounded border px-2" />
     <input required name="unit" maxLength={20} aria-label="Unit" placeholder="Unit" defaultValue={section === 'EXPENSES' ? 'PHP' : ''} className="h-8 w-20 rounded border px-2" />
@@ -35,26 +36,21 @@ export function DsrPaperForm({ form, editor }: { form: DsrForm; editor?: PaperEd
   const { baseline, values, snapshot } = form;
   const publishedRows = form.rows ?? baseline.rows;
   const visible = new Set(snapshot?.fields);
-  const show = (key: string) => !snapshot || visible.has(key);
+  const show = (key: string) => snapshot ? visible.has(key) : Boolean(editor) || values[key] != null;
   const corrected = new Set(form.correctedFields);
   function value(key: string) {
     const metadata = baseline.fields[key];
     const override = dsrOverrideType(key);
-    const edit = override ?? metadata?.edit;
-    const label = metadata?.label ?? [...DSR_SALES_ACTIVITY, ...DSR_TOTAL_SUMMARY].find(([field]) => field === key)?.[1] ?? key;
+    const edit = (!key.includes('.') || metadata) ? override ?? metadata?.edit : undefined;
+    const label = metadata?.label ?? [...DSR_SALES_ACTIVITY, ...dsrPaperSummary(form)].find(([field]) => field === key)?.[1] ?? key;
     if (editor && edit) {
-      const changed = Object.hasOwn(editor.edits, key);
       return <input aria-label={label} data-dsr-cell={key}
         title={override ? 'Report total override. Clear to use the calculated value.' : label}
         disabled={editor.saving} inputMode={edit === 'text' ? 'text' : edit === 'count' ? 'numeric' : 'decimal'}
-        value={editor.edits[key] ?? dsrFormValue(form, key)} onChange={(event) => editor.change(key, event.target.value)}
-        className={'block h-8 w-full min-w-0 rounded-sm border border-[#94a79b] px-1 text-right text-[16px] text-[#253429] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#146745] sm:text-xs ' + (changed || corrected.has(key) ? 'bg-[#dff0e4]' : 'bg-[#f8fbf8]')} />;
+        value={editor.edits[key] ?? dsrFormValue(form, key)} onChange={(event) => editor.change(key, event.target.value)} onBlur={() => editor.finish(key)}
+        className={'block h-8 w-full min-w-0 rounded-sm border border-[#94a79b] px-1 text-right text-[16px] text-[#253429] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#146745] sm:text-xs ' + (corrected.has(key) ? 'bg-[#dff0e4]' : 'bg-[#f8fbf8]')} />;
     }
-    const shown = dsrFormValue(form, key);
-    return <span>
-      {shown}
-      {shown !== '' && corrected.has(key) && <span className="ml-0.5 font-bold text-[#146745]" title="Edited in this report">*</span>}
-    </span>;
+    return dsrFormValue(form, key);
   }
 
   function rowAction(row: DsrRow, excluded = false) {
@@ -64,8 +60,8 @@ export function DsrPaperForm({ form, editor }: { form: DsrForm; editor?: PaperEd
   }
 
   function stockTable(sections: readonly DsrRow['section'][], lower = false) {
-    const columns: readonly (typeof DSR_COLUMNS)[number][] = lower && !baseline.paper ? DSR_COLUMNS.slice(0, 8) : DSR_COLUMNS;
-    const shownSections = snapshot ? sections.filter((section) => publishedRows.some((row) => row.section === section)) : sections;
+    const columns = DSR_COLUMNS;
+    const shownSections = sections.filter((section) => (editor && section !== 'UNMAPPED') || publishedRows.some((row) => row.section === section));
     if (!shownSections.length) return null;
     const width = columns.reduce<number>((total, column) => total + column.width, 0);
     return (
@@ -76,20 +72,24 @@ export function DsrPaperForm({ form, editor }: { form: DsrForm; editor?: PaperEd
           const rows = publishedRows.filter((row) => row.section === section);
           return (
             <tbody key={section}>
-              <tr><th scope="rowgroup" className={band} colSpan={columns.length}>{section}</th></tr>
-              {rows.map((row) => (
-                <tr key={row.id}>
+              <tr><th scope="rowgroup" className={band} colSpan={columns.length}>{dsrSectionLabel(section)}</th></tr>
+              {rows.map((row) => {
+                const transfer = dsrTransferKey(form, row);
+                return <tr key={row.id}>
                   <th scope="row" className={`${cell} break-words text-left font-normal`}>
                     {row.name}{rowAction(row)}{dsrRowDetail(row, values, form.correctedFields) && <span className="ml-1 text-[#526359]">({dsrRowDetail(row, values, form.correctedFields)})</span>}
                   </th>
                   <td className={`${cell} break-words text-center`}>{row.unit}</td>
                   {columns.slice(2).map(({ key }) => (
-                    <td key={key} className={`${cell} break-words text-right`}>{value(`${row.id}.${key}`)}</td>
+                    <td key={key} className={`${cell} break-words text-right`}>
+                      {value(row.id + '.' + key)}
+                      {key === 'delivery' && transfer && (values[transfer] != null || editor) &&
+                        <div className="mt-1 border-t pt-1"><span className="block text-[10px]">Transfer in</span>{value(transfer)}</div>}
+                    </td>
                   ))}
-                </tr>
-              ))}
+                </tr>;
+              })}
               {editor && section !== 'UNMAPPED' && section !== 'EXPENSES' && <tr><td className={cell} colSpan={columns.length}><AddRow section={section} editor={editor} /></td></tr>}
-              {!rows.length && !baseline.paper && <tr><td className={`${cell} text-[#526359]`} colSpan={columns.length}>No mapped rows for this date</td></tr>}
             </tbody>
           );
         })}
@@ -106,14 +106,20 @@ export function DsrPaperForm({ form, editor }: { form: DsrForm; editor?: PaperEd
     );
   }
 
-  const salesLines = DSR_SALES_ACTIVITY.filter(([key]) => show(key));
-  const summaryLines = DSR_TOTAL_SUMMARY.filter(([key]) => show(key));
+  const summaryVisible = (key: string) => snapshot ? show(key) : values[key] != null || Boolean(editor);
+  const salesLines = DSR_SALES_ACTIVITY.filter(([key]) => summaryVisible(key)
+    && (!editor || !key.startsWith('supplies.') || values[key] != null));
+  const summaryLines = dsrPaperSummary(form).filter(([key]) => summaryVisible(key));
   const denominations = DSR_DENOMINATIONS.filter((denomination) => show(`cash.${denomination}`) || show(`cash.amount.${denomination}`));
   const showDrawer = denominations.length > 0 || show('cash.coins') || show('cashOnHand');
-  const showCrew = !snapshot || baseline.crewIds.length > 0;
+  const showCrew = baseline.crewIds.length > 0;
   const expenses = publishedRows.filter((row) => row.section === 'EXPENSES');
   const empty = snapshot && !snapshot.fields.length && !publishedRows.length;
-  return (
+  return (<>
+    {form.excludedRows?.length && editor ? <details className="my-3 text-xs">
+      <summary className="cursor-pointer">Excluded rows ({form.excludedRows.length})</summary>
+      <ul>{form.excludedRows.map((row) => <li key={row.id}>{row.name} / {dsrSectionLabel(row.section)} / {row.unit}{rowAction(row, true)}</li>)}</ul>
+    </details> : null}
     <div className="overflow-x-auto rounded-md border bg-[#eef1ed] p-2 sm:p-4" tabIndex={0} role="region" aria-label="Scrollable DSR paper form">
       <article className="min-w-[790px] border border-[#a1aca2] bg-white px-5 py-4 text-[#253429] shadow-sm sm:px-6" aria-label="Daily Sales Report form">
         <h2 className="mb-3 text-center text-lg font-bold tracking-widest">DAILY SALES REPORT</h2>
@@ -123,7 +129,6 @@ export function DsrPaperForm({ form, editor }: { form: DsrForm; editor?: PaperEd
             <div className="flex gap-2"><dt className="font-semibold">Branch</dt><dd>{baseline.branch.name} ({baseline.branch.code})</dd></div>
             <div className="flex gap-2"><dt className="font-semibold">Date</dt><dd>{baseline.businessDate} · Asia/Manila</dd></div>
             <div className="font-semibold">{form.finalizedAt ? 'Finalized' : 'Draft'} · Version {form.version}</div>
-            {baseline.calculationPolicyVersion && <div>Calculation policy {baseline.calculationPolicyVersion}</div>}
           </dl>
           {showCrew && <table className={table} aria-label="Crew on duty">
             <thead><tr><th scope="col" className={`${band} w-[42%]`}>Crew on Duty</th><th scope="col" className={band}>Time In</th><th scope="col" className={band}>Time Out</th>{baseline.calculationPolicyVersion && <th scope="col" className={band}>Day Hours</th>}</tr></thead>
@@ -142,7 +147,7 @@ export function DsrPaperForm({ form, editor }: { form: DsrForm; editor?: PaperEd
         </div>
         {empty && <p className="my-4 text-sm">No reported activity</p>}
         {stockTable(DSR_SECTIONS.slice(0, 6))}
-        {baseline.paper ? (salesLines.length > 0 || summaryLines.length > 0) && (
+        {(salesLines.length > 0 || summaryLines.length > 0) && (
           <div className="my-3 grid grid-cols-2 items-start gap-4">
             {salesLines.length > 0 && <table className={table} aria-label="Sales and collections (PHP)">
               <thead><tr><th className={band} colSpan={2}>SALES AND COLLECTIONS (PHP)</th></tr></thead>
@@ -153,34 +158,9 @@ export function DsrPaperForm({ form, editor }: { form: DsrForm; editor?: PaperEd
               <tbody>{summaryLines.map(([key, label]) => summaryRow(label, value(key), key === 'totalSales'))}</tbody>
             </table>}
           </div>
-        ) : (        <div className="my-3 grid grid-cols-[1fr_265px] items-start gap-4">
-          <div className="space-y-1 text-[11px]">
-            <p className="font-semibold">Sales and collections (PHP)</p>
-            <p>Cash {value('cash')} · Maya {value('maya')} · Other {value('other')}</p>
-            <p>Discounts {value('discounts')} · Voids {value('voids')} · Refunds processed {value('refunds')}</p>
-            {values.supplyCollections != null && <p>Paid supplies {value('supplyCollections')} · Total collections {value('totalCollected')}</p>}
-            {values.supplyCollections != null && <p>Supply tender · Cash {value('supplies.cash')} · GCash {value('supplies.gcash')} · Maya {value('supplies.maya')} · Other {value('supplies.other')}</p>}
-            {dsrComparison(form).map(({ key, label, recorded, reported }) => (
-              <p key={key}>{label} · Recorded {dsrDisplay(recorded)} · Reported {dsrDisplay(reported)}</p>
-            ))}
-            {baseline.notes.map((note) => <p key={note} className="text-[#526359]">{note}</p>)}
-          </div>
-          <table className={table} aria-label="Sales and expenses summary">
-            <tbody>
-              {summaryRow('Total Sales', value('totalSales'), true)}
-              <tr><th className={band} colSpan={2}>Less Expenses</th></tr>
-              {DSR_SUMMARY.map(([key, label]) => summaryRow(label, value(key)))}
-              {baseline.calculationPolicyVersion ? <>
-                {summaryRow('Expected Cash on Hand', value('drawerExpected'), true)}
-                {summaryRow('Counted Cash', value('drawerCounted'), true)}
-                {summaryRow('Drawer Variance', value('drawerVariance'))}
-              </> : summaryRow('Cash On Hand', value('cashOnHand'), true)}
-            </tbody>
-          </table>
-        </div>
-)}
-        <div className={showDrawer && !baseline.paper ? 'grid grid-cols-[1fr_155px] items-start gap-4' : 'space-y-3'}>
-          {stockTable(DSR_SECTIONS.slice(6), true)}
+        )}
+        <div className="space-y-3">
+          {stockTable([...DSR_SECTIONS.slice(6), 'UNMAPPED'], true)}
           {showDrawer && <table className={table + (baseline.paper ? ' max-w-sm' : '')} aria-label="Sales breakdown by denomination">
             <colgroup><col className="w-[34%]" /><col className="w-[23%]" /><col className="w-[43%]" /></colgroup>
             <thead><tr><th className={band} colSpan={3}>SALES BREAKDOWN</th></tr></thead>
@@ -205,25 +185,10 @@ export function DsrPaperForm({ form, editor }: { form: DsrForm; editor?: PaperEd
             </tbody>
           </table>
         )}
-        {form.excludedRows?.length && editor ? <details className="my-3 text-xs">
-          <summary className="cursor-pointer">Excluded rows ({form.excludedRows.length})</summary>
-          <ul>{form.excludedRows.map((row) => <li key={row.id}>{row.name} / {row.section} / {row.unit}{rowAction(row, true)}</li>)}</ul>
-        </details> : null}
-        {publishedRows.some((row) => row.section === 'UNMAPPED') && <div className="mt-3">{stockTable(['UNMAPPED'])}</div>}
-        {dsrPolicyRows(form).filter(({ lines }) => lines.length).map(({ name, lines }, index) => (
-          <table className={`${table} mt-3`} key={`${name}.${index}`} aria-label={name}>
-            <thead><tr><th className={band} colSpan={2}>{name}</th></tr></thead>
-            <tbody>{lines.map(({ key, label }) => {
-              const recorded = form.recordedTotals && Object.hasOwn(form.recordedTotals, key) ? form.recordedTotals[key] : baseline.fields[key]?.value;
-              return summaryRow(label, <>{value(key)}{!baseline.paper && recorded !== undefined && recorded !== values[key] && <span className="ml-2 text-[#526359]">Recorded {dsrDisplay(recorded)}</span>}</>, false, key);
-            })}</tbody>
-          </table>
-        ))}
         <div className="mt-4 flex justify-between gap-4 text-xs">
           <p><span className="font-semibold">Prepared by</span> <span className="ml-1 border-b border-[#a1aca2] px-2">{form.preparedBy}</span></p>
-          {form.correctedFields.some((key) => show(key) && values[key] != null) && <p className="text-[#526359]">* Corrected in this report</p>}
         </div>
       </article>
     </div>
-  );
+  </>);
 }

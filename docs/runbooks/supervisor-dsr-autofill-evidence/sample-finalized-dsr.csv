@@ -1,0 +1,99 @@
+Branch,Date,Version,Policy,Section,Row ID,Particular,Unit,Metric,Recorded,Reported,Provenance
+DSR Test,2026-11-24,3,3,Report,,,,Branch code,,DSR Test-948f99d3,Snapshot
+DSR Test,2026-11-24,3,3,Report,,,,Finalized at,,2026-12-04T09:14:35.597Z,Snapshot
+DSR Test,2026-11-24,3,3,Report,,,,Prepared by,,Sam Fixture,Snapshot
+DSR Test,2026-11-24,3,3,Summary,,,,Cash,64.00,64.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,GCash,75.00,215.50,Report-only
+DSR Test,2026-11-24,3,3,Summary,,,,Voids,35.00,35.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,20 peso count,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Refunds processed,75.00,75.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,100 peso count,2,2,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,1000 peso count,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Discounts,10.00,10.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Centavo subtotal (PHP),0.25,0.25,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Denomination Total,1220.25,1220.25,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Total Sales,139.00,279.50,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Cash Sale Voids,35.00,35.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Gross product lines,149.00,149.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Counted Cash,1220.25,1220.25,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Recorded Cash Refunds,75.00,75.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Stock movement cost,12.0000,12.0000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Store Expenses,28.00,26.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,cash.amount.20,,20.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Total collections,139.00,279.50,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,cash.amount.100,,200.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Unknown channel,139.00,139.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,cash.amount.1000,,1000.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Recorded Cash Collections,149.00,149.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,FLAVORED FRIES · gross product sales (PHP),149.00,149.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,miscellaneous (legacy),4.00,4.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Time In · Renamed employee Fixture,00:00,00:00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Time Out · Renamed employee Fixture,21:00,21:00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Crew · Renamed employee Fixture,Renamed employee Fixture,Renamed employee Fixture,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Hours on this Manila date · Renamed employee Fixture,21.000,21.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,legacy.2423b2ea-f8cd-4f7b-a4cc-38feaf956e26,Legacy potato fixture,g,Beg.,4.000,4.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,legacy.2423b2ea-f8cd-4f7b-a4cc-38feaf956e26,Legacy potato fixture,g,Total,7.000,7.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,legacy.2423b2ea-f8cd-4f7b-a4cc-38feaf956e26,Legacy potato fixture,g,Usage,1.000,1.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,manual.3f9b0348-697c-4c44-893f-8aa2d01d6957,Fixture manual annotation,pc,Usage,,0,Report-only
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,manual.d00cca4b-4675-4455-b740-e9db057f42b4,Paper count note,pc,Usage,1.000,1.000,Report-only
+DSR Test,2026-11-24,3,3,RAW MATERIALS,legacy.2423b2ea-f8cd-4f7b-a4cc-38feaf956e26,Legacy potato fixture,g,Ending,6.000,6.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,EXPENSES,expense.77fcfbed-959c-4f58-b4c9-c1bdb7da52e8,Original supplies type,PHP,Amount,24.00,22.00,Report-only
+DSR Test,2026-11-24,3,3,EXPENSES,expense.c8a3cb78-d3c1-4ce3-9006-112550de72a6,miscellaneous,PHP,Amount,4.00,4.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,Original supplies type (d991e877),24.00,22.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,legacy.2423b2ea-f8cd-4f7b-a4cc-38feaf956e26,Legacy potato fixture,g,Del.,3.000,3.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,legacy.2423b2ea-f8cd-4f7b-a4cc-38feaf956e26,Legacy potato fixture,g,Sales Usage,1.000,1.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,legacy.2423b2ea-f8cd-4f7b-a4cc-38feaf956e26,Legacy potato fixture,g,Recorded Movement Cost (PHP),,,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,FLAVORINGS · Beginning (kg-948f99d3),10.000,10.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,FLAVORINGS · Total Before Usage (kg-948f99d3),14.000,14.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,FLAVORINGS · Ending (kg-948f99d3),12.000,12.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,FLAVORINGS · Delivery (kg-948f99d3),4.000,4.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,RAW MATERIALS · Beginning (kg-948f99d3),10.000,10.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,RAW MATERIALS · Total Before Usage (kg-948f99d3),14.000,14.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,RAW MATERIALS · Ending (kg-948f99d3),12.000,12.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,FLAVORINGS · Sales Usage (kg-948f99d3),2.000,2.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,OTHERS SUPPLIES · Beginning (pc-948f99d3),10.000,10.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,OTHERS SUPPLIES · Total Before Usage (pc-948f99d3),14.000,14.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,FLAVORINGS · Signed Adjustments (kg-948f99d3),0,0,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,OTHERS SUPPLIES · Ending (pc-948f99d3),12.000,12.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,RAW MATERIALS · Delivery (kg-948f99d3),4.000,4.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORED FRIES,sale.a80d45c6e44c1ea087fe34f36fcc06fe4f9aac1a8f0888f3a46b44284df3ef79,Flavored Fries / Large,pc,U. Price,80.00,80.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORED FRIES,sale.a80d45c6e44c1ea087fe34f36fcc06fe4f9aac1a8f0888f3a46b44284df3ef79,Flavored Fries / Large,pc,Usage,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORED FRIES,sale.c203d2fc4c7dae16b7a2c2843b58e9db43866be6cb2ae83c551d0df747bd98d1,Flavored Fries / Large,pc,U. Price,69.00,69.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORED FRIES,sale.c203d2fc4c7dae16b7a2c2843b58e9db43866be6cb2ae83c551d0df747bd98d1,Flavored Fries / Large,pc,Usage,1,1,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,OTHERS SUPPLIES · Delivery (pc-948f99d3),4.000,4.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,RAW MATERIALS · Sales Usage (kg-948f99d3),2.000,2.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORED FRIES,sale.a80d45c6e44c1ea087fe34f36fcc06fe4f9aac1a8f0888f3a46b44284df3ef79,Flavored Fries / Large,pc,Amount,80.00,80.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORED FRIES,sale.c203d2fc4c7dae16b7a2c2843b58e9db43866be6cb2ae83c551d0df747bd98d1,Flavored Fries / Large,pc,Amount,69.00,69.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,RAW MATERIALS · Signed Adjustments (kg-948f99d3),0,0,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,OTHERS SUPPLIES · Sales Usage (pc-948f99d3),2.000,2.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,Summary,,,,OTHERS SUPPLIES · Signed Adjustments (pc-948f99d3),0,0,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,Beg.,10.000,10.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,U. Price,2.0000,2.0000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,Total,14.000,14.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,Usage,2.000,2.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,Beg.,10.000,10.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,U. Price,2.0000,2.0000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,Total,14.000,14.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,Usage,2.000,2.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,Beg.,10.000,10.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,U. Price,2.0000,2.0000,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,Total,14.000,14.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,Usage,2.000,2.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,Amount,4.00,4.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,Ending,12.000,12.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,Amount,4.00,4.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,Ending,12.000,12.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,Amount,4.00,4.00,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,Ending,12.000,12.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,Del.,4.000,4.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,Del.,4.000,4.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,Del.,4.000,4.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,Sales Usage,2.000,2.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,Sales Usage,2.000,2.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,Sales Usage,2.000,2.000,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,Signed Adjustments,0,0,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,Signed Adjustments,0,0,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,Signed Adjustments,0,0,Recorded or calculated
+DSR Test,2026-11-24,3,3,RAW MATERIALS,stock.31da0204-b48d-438e-a442-46fb56d6c15e.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,DEMO Potato Strips,kg-948f99d3,Recorded Movement Cost (PHP),4.0000,4.0000,Recorded or calculated
+DSR Test,2026-11-24,3,3,FLAVORINGS,stock.d7aae1cd-91aa-4b53-baed-f1bd5fe7e973.ea07713a-2f45-4bd2-b3a8-5d28d8a5d21b,BBQ Flavor Powder,kg-948f99d3,Recorded Movement Cost (PHP),4.0000,4.0000,Recorded or calculated
+DSR Test,2026-11-24,3,3,OTHERS SUPPLIES,stock.ee75ced7-e973-42af-a186-1461f569c031.e72bacdf-8be3-4ede-bcb4-b4a3e8cceafb,Giga Cup,pc-948f99d3,Recorded Movement Cost (PHP),4.0000,4.0000,Recorded or calculated

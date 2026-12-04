@@ -5,7 +5,7 @@ import {
   type DsrBaseline, type DsrDate, type DsrEvidence, type DsrField, type DsrRow, type DsrSection,
 } from '@potato-corner/shared';
 import { manilaDateKey, resolveDateRangeBoundary } from '../../lib/manila-time.js';
-import { compileStock, dsrMovementSelect, readStockAnchors, stockFields } from './dsr-stock.js';
+import { compileLegacyStock, compileStock, dsrMovementSelect, readStockAnchors, stockFields } from './dsr-stock.js';
 import { compileDrawer } from './dsr-cash.js';
 import { policyTotals } from './dsr-totals.js';
 
@@ -25,6 +25,24 @@ const inventorySections = new Map<string, DsrSection>([
 
 const legacySections = { RAW: 'RAW MATERIALS', FLAVOR: 'FLAVORINGS', CUP: 'OTHERS SUPPLIES',
   BAG: 'OTHERS SUPPLIES', PACKAGING: 'OTHERS SUPPLIES', OTHER: 'OTHERS SUPPLIES' } as const;
+
+const inventoryCategoryNames = new Map<string, DsrSection>([
+  ...['raw material', 'raw materials', 'ingredients'].map((name) => [name, 'RAW MATERIALS'] as const),
+  ...['flavoring', 'flavorings'].map((name) => [name, 'FLAVORINGS'] as const),
+  ...['beverage', 'beverages', 'drinks'].map((name) => [name, 'BEVERAGES'] as const),
+  ...['packaging', 'consumable', 'consumables', 'cleaning supply', 'cleaning supplies', 'equipment', 'other', 'other supplies']
+    .map((name) => [name, 'OTHERS SUPPLIES'] as const),
+]);
+
+function inventorySection(item: { category: { code: string | null; name: string } | null;
+  identityMappings: { legacyIngredient: { branchId: string; category: keyof typeof legacySections } }[] }, branchId: string) {
+  const category = inventorySections.get(item.category?.code?.trim().toUpperCase() ?? '')
+    ?? inventoryCategoryNames.get(item.category?.name.trim().toLowerCase() ?? '');
+  if (category) return category;
+  const mapped = new Set(item.identityMappings.filter(({ legacyIngredient }) => legacyIngredient.branchId === branchId)
+    .map(({ legacyIngredient }) => legacySections[legacyIngredient.category]));
+  return mapped.size === 1 ? ([...mapped][0] ?? 'UNMAPPED') : 'UNMAPPED';
+}
 
 export function dsrWindow(businessDate: string) {
   const start = resolveDateRangeBoundary(businessDate, 'start');
@@ -121,6 +139,9 @@ function tradeFields(row: DsrRow, usage: string | null = null, price: string | n
 
 export async function readDsrSource(tx: Prisma.TransactionClient, branchId: string, businessDate: string): Promise<DsrBaseline> {
   const range = dsrWindow(businessDate);
+  const productSelect = {
+    id: true, name: true, category: true, productCategory: { select: { name: true } }, productType: { select: { name: true } },
+  } as const;
   const [branch, shifts, attendance, sales, refunds, voids, expenses, movements, legacyMovements, supplies, cashEvents, stockCatalog, productCatalog, supplyCatalog, legacyCatalog] = await Promise.all([
     tx.branchRecord.findUniqueOrThrow({ where: { id: branchId }, select: { id: true, code: true, name: true } }),
     tx.shift.findMany({
@@ -163,13 +184,14 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
     }),
     tx.expense.findMany({ where: { branchId, incurredAt: range, deletedAt: null }, orderBy: { id: 'asc' },
       select: { id: true, amount: true, incurredAt: true, category: true, expenseTypeId: true, expenseTypeName: true,
-        createdAt: true, updatedAt: true, createdBy: true, creator: personName, funding: true,
+        createdAt: true, updatedAt: true, createdBy: true, creator: personName, funding: true, description: true,
+        expenseType: { select: { name: true } },
         drawerCashEvent: { select: { id: true, occurredAt: true } } } }),
     tx.inventoryStockMovement.findMany({
       where: { branchId, createdAt: range }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: dsrMovementSelect,
     }),
-    tx.inventoryMovement.findMany({ where: { branchId, createdAt: range }, orderBy: { id: 'asc' },
-      select: { id: true, createdAt: true, movementType: true, quantityChange: true, recordedBy: true,
+    tx.inventoryMovement.findMany({ where: { branchId, createdAt: range }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, createdAt: true, movementType: true, quantityChange: true, quantityBefore: true, quantityAfter: true, referenceId: true, recordedBy: true,
         ingredientId: true, ingredient: { select: { name: true, unit: true, category: true } } } }),
     tx.extraSupplyIssue.findMany({
       where: { branchId, createdAt: range }, orderBy: { id: 'asc' },
@@ -185,12 +207,10 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
       select: { id: true, branchId: true, actorId: true, actor: personName, occurredAt: true, createdAt: true, direction: true, amount: true, expenseId: true,
         expense: { select: { branchId: true, funding: true, amount: true } } } }),
     tx.inventoryItem.findMany({ where: { deletedAt: null, stocks: { some: { branchId } } }, orderBy: { id: 'asc' },
-      select: { id: true, name: true, category: { select: { code: true } }, baseUnit: { select: { id: true, code: true } } } }),
+      select: { id: true, ...dsrMovementSelect.inventoryItem.select } }),
     tx.productVariant.findMany({
       where: { isActive: true, lifecycleStatus: 'ACTIVE', product: { status: 'active', branchAvailability: { some: { branchId, isAvailable: true } } } },
-      orderBy: { id: 'asc' }, select: { id: true, name: true, basePrice: true, product: { select: {
-        id: true, name: true, category: true, productCategory: { select: { name: true } }, productType: { select: { name: true } },
-      } } } }),
+      orderBy: { id: 'asc' }, select: { id: true, name: true, basePrice: true, product: { select: productSelect } } }),
     tx.extraSupply.findMany({ where: { branches: { some: { branchId, isActive: true } } }, orderBy: { id: 'asc' },
       select: { id: true, name: true, issueUnitName: true, version: true } }),
     tx.ingredient.findMany({
@@ -217,8 +237,7 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
     'Denomination edits are report-only assertions. Counted Cash preserves the recorded source count.',
   ];
   if (legacyMovements.length) {
-    notes.push('Legacy inventory activity is listed in evidence. Its relationship to the canonical ledger is unverified.');
-    blockers.push('Legacy inventory activity prevents verifying complete stock evidence for this date.');
+    notes.push('Legacy inventory balances are reported in their recorded ingredient units, independently of canonical stock.');
   }
   if (sales.some((sale) => sale.isOfflineTransaction && !sale.clientOccurredAt)) notes.push('Some offline sales have no saved occurrence time. Their recorded entry date is used.');
 
@@ -252,27 +271,37 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
     fields[key] ??= { label, value: null, edit: 'money', note: 'No verified settlement or expense mapping is recorded for this line.' };
   }
 
-  const sectionByVariant = new Map(productCatalog.map(({ id, product }) => [id,
+  const lines = completed.flatMap((sale) => sale.items);
+  const products = new Map(productCatalog.map(({ product }) => [product.id, product]));
+  const historicalIds = [...new Set(lines.map((line) => line.productId).filter((id) => !products.has(id)))];
+  if (historicalIds.length) {
+    for (const product of await tx.product.findMany({ where: { id: { in: historicalIds } }, select: productSelect })) {
+      products.set(product.id, product);
+    }
+  }
+  const sectionForProduct = new Map([...products.values()].map((product) => [product.id,
     [product.productType?.name, product.productCategory?.name, product.category]
       .map((label) => productSections.get(label?.trim().toLowerCase() ?? ''))
       .find((section) => section != null),
   ]));
   const sold = new Map<string, { row: DsrRow; quantity: number; amount: Prisma.Decimal; price: string }>();
-  for (const line of completed.flatMap((sale) => sale.items)) {
+  const soldVariants = new Set<string>();
+  for (const line of lines) {
     const price = line.unitPriceSnapshot.toFixed(2);
-    const identity = saleRow(line.productId, line.productVariantId, line.productNameSnapshot, line.variantNameSnapshot, price, sectionByVariant.get(line.productVariantId));
+    const identity = saleRow(line.productId, line.productVariantId, line.productNameSnapshot, line.variantNameSnapshot, price, sectionForProduct.get(line.productId));
     const row = sold.get(identity.id) ?? { row: { ...identity, sourcePresent: true }, quantity: 0, amount: new Decimal(0), price };
     row.quantity += line.quantity;
     row.amount = row.amount.plus(line.lineTotal);
     sold.set(identity.id, row);
+    soldVariants.add(line.productVariantId);
   }
   for (const { row, quantity, amount, price } of sold.values()) {
     rows.push(row);
     Object.assign(fields, tradeFields(row, String(quantity), price, amount.toFixed(2)));
   }
   for (const variant of productCatalog) {
-    const row = saleRow(variant.product.id, variant.id, variant.product.name, variant.name, variant.basePrice.toFixed(2), sectionByVariant.get(variant.id));
-    if (sold.has(row.id)) continue;
+    if (soldVariants.has(variant.id)) continue;
+    const row = saleRow(variant.product.id, variant.id, variant.product.name, variant.name, variant.basePrice.toFixed(2), sectionForProduct.get(variant.product.id));
     rows.push({ ...row, sourcePresent: false });
     Object.assign(fields, tradeFields(row));
   }
@@ -282,49 +311,55 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
   const movementSales = new Map((saleReferences.length ? await tx.transaction.findMany({
     where: { branchId, id: { in: saleReferences } }, select: { id: true, createdAt: true, clientOccurredAt: true, refundedAt: true, voidedAt: true },
   }) : []).map((sale) => [sale.id, sale]));
-  const stock = await compileStock(tx, movements, anchors, inventorySections);
+  const stock = await compileStock(tx, movements, anchors, (item) => inventorySection(item, branchId));
   Object.assign(fields, stock.fields);
   rows.push(...stock.rows);
   blockers.push(...stock.blockers);
   const stockIds = new Set(stock.rows.map((row) => row.id));
   for (const item of stockCatalog) {
     const row: DsrRow = { id: `stock.${item.id}.${item.baseUnit.id}`, name: item.name, unit: item.baseUnit.code, unitId: item.baseUnit.id,
-      section: inventorySections.get(item.category?.code ?? '') ?? 'UNMAPPED', kind: 'stock', sourcePresent: false };
+      section: inventorySection(item, branchId), kind: 'stock', sourcePresent: false };
     if (stockIds.has(row.id)) continue;
     rows.push(row);
     Object.assign(fields, stockFields(row));
   }
-  const legacy = new Map<string, { row: DsrRow; quantity: Prisma.Decimal }>();
+  const legacy = new Map<string, typeof legacyMovements>();
   for (const movement of legacyMovements) {
-    const id = `legacy.${movement.ingredientId}`;
-    const entry = legacy.get(id) ?? { row: { id, name: movement.ingredient.name, unit: movement.ingredient.unit,
-      section: legacySections[movement.ingredient.category], detail: 'Legacy movement / signed change', sourcePresent: true }, quantity: new Decimal(0) };
-    entry.quantity = entry.quantity.plus(movement.quantityChange);
-    legacy.set(id, entry);
+    const group = legacy.get(movement.ingredientId) ?? [];
+    group.push(movement);
+    legacy.set(movement.ingredientId, group);
   }
-  for (const { row, quantity } of legacy.values()) {
+  for (const [ingredientId, movements] of legacy) {
+    const first = movements[0];
+    if (!first) continue;
+    const { ingredient } = first;
+    const row: DsrRow = { id: 'legacy.' + ingredientId, name: ingredient.name, unit: ingredient.unit,
+      section: legacySections[ingredient.category], kind: 'stock', detail: 'Legacy ledger', sourcePresent: true };
     rows.push(row);
-    fields[`${row.id}.usage`] = { label: `${row.name} signed legacy movement`, value: quantity.toFixed(3), edit: 'quantity' };
+    Object.assign(fields, compileLegacyStock(row, movements));
   }
   for (const ingredient of legacyCatalog) {
-    const id = `legacy.${ingredient.id}`;
-    if (legacy.has(id)) continue;
-    rows.push({ id, section: legacySections[ingredient.category], name: ingredient.name, unit: ingredient.unit, sourcePresent: false });
-    fields[`${id}.usage`] = { label: `${ingredient.name} legacy quantity`, value: null, edit: 'quantity' };
+    if (legacy.has(ingredient.id)) continue;
+    const row: DsrRow = { id: 'legacy.' + ingredient.id, section: legacySections[ingredient.category],
+      name: ingredient.name, unit: ingredient.unit, kind: 'stock', sourcePresent: false };
+    rows.push(row);
+    Object.assign(fields, stockFields(row));
   }
+  const issued = new Set(supplies.flatMap(({ lines }) => lines.map((line) => line.extraSupplyId + '.' + line.supplyVersion)));
   for (const supply of supplyCatalog) {
+    if (issued.has(supply.id + '.' + supply.version)) continue;
     const row: DsrRow = { id: `supply-catalog.${supply.id}.${supply.version}`, section: 'OTHERS SUPPLIES', name: supply.name,
       unit: supply.issueUnitName, kind: 'supply', sourcePresent: false };
     rows.push(row);
     Object.assign(fields, tradeFields(row));
   }
-  if (rows.some((row) => row.section === 'UNMAPPED')) notes.push('Items without a confirmed paper section appear in the Unmapped appendix.');
+  if (rows.some((row) => row.section === 'UNMAPPED')) notes.push('Some records have no confirmed paper category.');
 
   for (const expense of expenses) {
     const id = `expense.${expense.id}`;
-    const label = expense.expenseTypeName ?? (expense.expenseTypeId ? 'Unavailable expense type name' : expense.category.replaceAll('_', ' '));
+    const label = expense.expenseTypeName ?? expense.expenseType?.name ?? expense.category.replaceAll('_', ' ');
     rows.push({ id, section: 'EXPENSES', name: label, unit: 'PHP', kind: 'expense', sourcePresent: true, expenseTypeId: expense.expenseTypeId ?? `legacy.${expense.category}`,
-      detail: `${expense.drawerCashEvent ? 'Linked cash-out' : expense.funding?.replaceAll('_', ' ') ?? 'Funding unknown'}` });
+      detail: expense.description?.trim() || undefined });
     fields[`${id}.amount`] = { label: `${label} · ${expense.id.slice(0, 8)} · expense amount`, value: expense.amount.toFixed(2), edit: 'money' };
   }
   for (const issue of supplies) {
@@ -392,8 +427,8 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
   }
   for (const row of refunds) record('refunds', row.id, 'Refund', row.refundedAt, row, row.refundedById ? { id: row.refundedById, name: row.refundedBy ? nameOf(row.refundedBy) : null } : undefined, { saleId: row.id, amount: row.totalAmount.toFixed(2) });
   for (const row of voids) record('voids', row.id, 'Void', row.voidedAt, row, row.voidedById ? { id: row.voidedById, name: row.voidedBy ? nameOf(row.voidedBy) : null } : undefined, { saleId: row.id, amount: row.totalAmount.toFixed(2) });
-  for (const row of expenses) record('expenses', row.id, row.expenseTypeName ?? row.category, row.incurredAt, row, { id: row.createdBy, name: nameOf(row.creator) }, {
-    typeId: row.expenseTypeId, amount: row.amount.toFixed(2), enteredAt: row.createdAt.toISOString(), funding: row.funding, cashEvent: row.drawerCashEvent?.id ?? null,
+  for (const row of expenses) record('expenses', row.id, row.expenseTypeName ?? row.expenseType?.name ?? row.category, row.incurredAt, row, { id: row.createdBy, name: nameOf(row.creator) }, {
+    typeId: row.expenseTypeId, description: row.description, amount: row.amount.toFixed(2), enteredAt: row.createdAt.toISOString(), funding: row.funding, cashEvent: row.drawerCashEvent?.id ?? null,
   });
   for (const row of [...anchors, ...movements]) {
     const linked = row.referenceType === 'transaction' && row.referenceId ? movementSales.get(row.referenceId) : undefined;
@@ -405,7 +440,8 @@ export async function readDsrSource(tx: Prisma.TransactionClient, branchId: stri
       refundedAt: linked?.refundedAt?.toISOString() ?? null, voidedAt: linked?.voidedAt?.toISOString() ?? null,
     });
   }
-  for (const row of legacyMovements) record('inventory_movements', row.id, 'Legacy inventory movement', row.createdAt, row, row.recordedBy ? { id: row.recordedBy, name: null } : undefined, { type: row.movementType, quantity: row.quantityChange.toFixed(3) });
+  for (const row of legacyMovements) record('inventory_movements', row.id, 'Legacy inventory movement', row.createdAt, row, row.recordedBy ? { id: row.recordedBy, name: null } : undefined, { type: row.movementType, quantity: row.quantityChange.toFixed(3), before: row.quantityBefore.toString(),
+    after: row.quantityAfter.toString(), reference: row.referenceId });
   for (const row of attendance) record('attendance_records', row.id, nameOf(row.employee), row.clockInServerTime, row, { id: row.employeeId, name: nameOf(row.employee) }, { clockOut: row.clockOutServerTime?.toISOString() ?? null });
   for (const row of shifts) {
     record('shifts', row.id, 'Shift', row.startedAt, row, { id: row.cashierId, name: nameOf(row.cashier) }, {

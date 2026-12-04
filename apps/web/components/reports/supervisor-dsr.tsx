@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, FileText } from 'lucide-react';
-import { dsrDisplay, dsrFormValue, type DsrDate, type DsrDetail, type DsrSection, type DsrSourceStatus } from '@potato-corner/shared';
+import { dsrDisplay, dsrOverrideType, dsrSameCellValue, type DsrDate, type DsrDetail, type DsrSection, type DsrSourceStatus } from '@potato-corner/shared';
 import { DsrPdfButtons, DsrWorksheetUnavailable, ErrorMessage, request, requestDsrVersion } from './dsr-client';
 import { useBranchStore } from '@/stores/branch.store';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DsrPaperForm } from './dsr-form';
 
 const input = 'w-full rounded-md border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -51,7 +51,10 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
   const current = report.data?.data;
   const detail = report.data?.kind === 'worksheet' ? report.data.data : undefined;
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const hasEdits = Object.keys(edits).length > 0;
+  const isChanged = (key: string, value: string) => !dsrSameCellValue(value, detail?.form.values[key],
+    dsrOverrideType(key) ?? detail?.form.baseline.fields[key]?.edit);
+  const changedEdits = Object.fromEntries(Object.entries(edits).filter(([key, value]) => isChanged(key, value)));
+  const hasEdits = Object.keys(changedEdits).length > 0;
   const [version, setVersion] = useState<number | null>(null);
   const statusKey = [...key, 'source-status'];
   const live = useQuery({ queryKey: statusKey, queryFn: () => request<DsrSourceStatus>(`${path}/source-status`),
@@ -80,11 +83,11 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
     mutate({ action: 'check' });
   }, [editing, hasEdits, isPending, changedAt, baselineAt, mutate, mutation.error]);
 
-  function change(key: string, value: string) {
+  function finish(key: string) {
     setEdits((current) => {
+      if (!Object.hasOwn(current, key) || isChanged(key, current[key] ?? '')) return current;
       const next = { ...current };
-      if (value === (detail ? dsrFormValue(detail.form, key) : '')) delete next[key];
-      else next[key] = value;
+      delete next[key];
       return next;
     });
   }
@@ -123,10 +126,7 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
                 </>}
                 {!detail && <p role="status" className="text-sm text-muted-foreground">Editing becomes available after the worksheet API update.</p>}
                 {editing && detail && <>
-                  <Button variant="outline" disabled={isPending || !hasEdits} onClick={() => mutate({ action: 'correct', fields: edits })}>Save edits</Button>
-                  {hasEdits && <Button variant="ghost" disabled={isPending} onClick={() => { setEdits({}); mutation.reset(); }}>Discard edits</Button>}
                   <Button variant="outline" disabled={isPending || hasEdits} onClick={() => mutate({ action: 'check' })}>Refresh source activity</Button>
-                  <Button disabled={isPending || hasEdits || detail.blockers.length > 0} onClick={() => mutate({ action: 'finalize' })}>Finalize Version {detail.form.version}</Button>
                 </>}
                 {mutation.error && <Button variant="outline" onClick={() => { mutation.reset(); void report.refetch(); }}>Reload report</Button>}
               </div>
@@ -136,14 +136,6 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
                 <p role="status" className="text-sm text-muted-foreground">New source activity is available in a revision.</p>
               )}
               {version !== null && versionQuery.isPending && <p role="status" className="text-sm text-muted-foreground">Loading finalized version</p>}
-              {form && <DsrPaperForm form={form} editor={editing ? {
-                busy: isPending,
-                saving: isPending && ['correct', 'finalize'].includes(mutation.variables?.action ?? ''),
-                edits,
-                change,
-                rowAction: (action, rowId) => mutate({ action, rowId }),
-                addRow: async (section, name, unit) => mutation.mutateAsync({ action: 'manual', section, name, unit }).then(() => true, () => false),
-              } : undefined} />}
               {form?.baseline.evidence?.length ? <details className="rounded-md border p-3 text-sm">
                 <summary>Source evidence ({form.baseline.evidence.length})</summary>
                 <ul className="mt-2 max-h-60 divide-y overflow-y-auto break-words">
@@ -180,9 +172,23 @@ function DsrDialog({ branchId, date, close, returnFocus }: { branchId: string; d
                   </ul>
                 </details>
               )}
+              {form && <DsrPaperForm form={form} editor={editing ? {
+                busy: isPending,
+                saving: isPending && ['correct', 'finalize'].includes(mutation.variables?.action ?? ''),
+                edits,
+                change: (key, value) => setEdits((current) => ({ ...current, [key]: value })),
+                finish,
+                rowAction: (action, rowId) => mutate({ action, rowId }),
+                addRow: async (section, name, unit) => mutation.mutateAsync({ action: 'manual', section, name, unit }).then(() => true, () => false),
+              } : undefined} />}
             </>
           )}
         </div>
+        {editing && <DialogFooter className="flex-row flex-wrap justify-end">
+          {hasEdits && <Button variant="ghost" disabled={isPending} onClick={() => { setEdits({}); mutation.reset(); }}>Discard edits</Button>}
+          <Button variant="outline" disabled={isPending || !hasEdits} onClick={() => mutate({ action: 'correct', fields: changedEdits })}>Save edits</Button>
+          <Button disabled={isPending || hasEdits || detail.blockers.length > 0} onClick={() => mutate({ action: 'finalize' })}>Finalize Version {detail.form.version}</Button>
+        </DialogFooter>}
       </DialogContent>
     </Dialog>
   );

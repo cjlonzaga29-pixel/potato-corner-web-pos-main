@@ -56,6 +56,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
   let supervisorId: string;
   let supervisorToken: string;
   let secondSupervisorToken: string;
+  let secondSupervisorId: string;
   let staffToken: string;
   let adminToken: string;
   let adminId: string;
@@ -97,7 +98,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     } });
     staffId = (await makeUser('staff', 'Casey')).id;
     supervisorId = (await makeUser('supervisor', 'Sam')).id;
-    const secondSupervisorId = (await makeUser('supervisor', 'Morgan')).id;
+    secondSupervisorId = (await makeUser('supervisor', 'Morgan')).id;
     adminId = (await makeUser('super_admin', 'Admin')).id;
     adminToken = generateSuperAdminToken({ userId: adminId });
     if (evidenceDir) await prisma.user.updateMany({ where: { id: { in: [supervisorId, adminId] } }, data: { passwordHash: await hash(browserPassword, 12) } });
@@ -135,7 +136,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
           variantNameSnapshot: 'Large', unitPriceSnapshot: amount + 5, lineTotal: amount + 5, quantity: 1, deductionSnapshot: [] }] },
       } });
     }
-    await sale('cash', 64, '2026-11-23T16:00:00.000Z');
+    const paidSale = await sale('cash', 64, '2026-11-23T16:00:00.000Z');
     await sale('gcash', 75, '2026-11-24T15:59:59.999Z');
     await sale('cash', 90, '2026-11-24T16:00:00.000Z');
     await sale('cash', 50, '2026-11-24T03:00:00.000Z', 'refunded');
@@ -174,10 +175,33 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
       quantityBefore: 0, quantityAfter: 2, movementType: 'RECEIVING', createdAt: at(`${inventoryDay}T12:00:00Z`) } });
     await prisma.inventoryStockMovement.create({ data: { ...inventoryKey, quantityChange: 1, quantityBefore: 99, quantityAfter: 100,
       movementType: 'ADJUSTMENT_IN', createdAt: at('2026-11-23T05:00:00Z') } });
+    // The browser date has distinct product sales and recorded ingredient deductions.
+    for (const [name, categoryName, code] of [
+      ['DEMO Potato Strips', 'Raw Materials', 'CUSTOM_RAW'],
+      ['BBQ Flavor Powder', 'Flavorings', null],
+      ['Giga Cup', 'Packaging', 'PACKAGING'],
+    ] as const) {
+      const category = await prisma.inventoryCategory.create({ data: { name: categoryName, code } });
+      const ingredientUnit = name === 'Giga Cup' ? piece.id : unit.id;
+      const { id } = await prisma.inventoryItem.create({ data: { name, categoryId: category.id, baseUnitId: ingredientUnit } });
+      const quantity = { branchId, inventoryItemId: id, unitId: ingredientUnit, unitCost: 2 };
+      await prisma.inventoryStockMovement.createMany({ data: [
+        { ...quantity, movementType: 'RECEIVING', quantityChange: 10, quantityBefore: 0, quantityAfter: 10, createdAt: at('2026-11-23T10:00:00Z') },
+        { ...quantity, movementType: 'RECEIVING', quantityChange: 4, quantityBefore: 10, quantityAfter: 14, createdAt: at(day + 'T01:00:00Z') },
+        { ...quantity, movementType: 'SALE', referenceType: 'transaction', referenceId: paidSale.id,
+          quantityChange: -2, quantityBefore: 14, quantityAfter: 12, createdAt: at(day + 'T01:00:00Z') },
+        { ...quantity, movementType: 'PHYSICAL_COUNT', quantityChange: 0, quantityBefore: 14, quantityAfter: 14, createdAt: at(day + 'T01:00:00Z') },
+      ] });
+    }
+    const legacy = await prisma.ingredient.create({ data: { branchId, name: 'Legacy potato fixture', unit: 'g', category: 'RAW', lowStockThreshold: 0, criticalThreshold: 0 } });
+    await prisma.inventoryMovement.createMany({ data: [
+      { branchId, ingredientId: legacy.id, movementType: 'stock_in', quantityBefore: 4, quantityAfter: 7, quantityChange: 3, createdAt: at(day + 'T01:00:00Z') },
+      { branchId, ingredientId: legacy.id, movementType: 'sale_deduction', quantityBefore: 7, quantityAfter: 6, quantityChange: -1, createdAt: at(day + 'T02:00:00Z') },
+    ] });
     const expenseType = await prisma.expenseType.create({ data: { name: 'Original supplies type', normalizedName: 'original supplies type', createdById: supervisorId } });
     expenseTypeId = expenseType.id;
     expenseId = (await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'supplies', amount: 20,
-      expenseTypeId, expenseTypeName: expenseType.name, incurredAt: at('2026-11-23T16:00:00.000Z') } })).id;
+      expenseTypeId, expenseTypeName: expenseType.name, description: 'Fixture paper wraps', incurredAt: at('2026-11-23T16:00:00.000Z') } })).id;
 
     await prisma.attendanceRecord.create({ data: { branchId, employeeId: staffId, clockInGpsStatus: 'within_radius',
       clockInServerTime: at('2026-11-17T15:00:00Z'), clockOutServerTime: at('2026-11-17T17:00:00Z') } });
@@ -248,7 +272,9 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
       await writeFile(path.join(evidenceDir, 'continuation-dsr.pdf'), bytes);
     }
     expect([...bytes.toString('latin1').matchAll(/\/Type\s*\/Page\b/g)].length).toBeGreaterThan(1);
-    expect(pdfText(bytes).match(/supplies.*?Funding unknown 1\.00/g)).toHaveLength(125);
+    expect(pdfText(bytes).match(/supplies 1\.00/g)).toHaveLength(125);
+    expect(pdfText(bytes)).toContain('125.00');
+    expect(pdfText(bytes)).not.toMatch(/Sales Channels|Product Payment Methods|Cash Reconciliation|Costs and Amounts|Section Quantity Subtotals/);
     const variant = await prisma.productVariant.findFirstOrThrow({ where: { productId } });
     const offline = await prisma.transaction.create({ data: {
       branchId, cashierId: staffId, cashierNameSnapshot: 'Offline cashier snapshot', transactionNumber: `DSR-LATE-${suffix}`,
@@ -278,13 +304,14 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
   it('uses the Manila window and canonical ledger, and keeps missing evidence unknown while allowing report corrections', async () => {
     const inventoryPath = `${branchId}/${inventoryDay}`;
     const inventory = await call<DsrDetail>(inventoryPath, { action: 'open' });
-    expect(inventory.data.form.rows?.filter((row) => row.kind === 'stock')).toHaveLength(2);
+    expect(inventory.data.form.rows?.filter((row) => row.kind === 'stock' && row.sourcePresent)).toHaveLength(2);
     expect(Object.entries(inventory.data.form.values).filter(([key]) => key.startsWith('stockSubtotal.') && key.endsWith('.ending'))
       .map(([, value]) => value).sort()).toEqual(['14.000', '2.000']);
     expect(inventory.data.form.values).toMatchObject(Object.fromEntries(Object.entries({
       begin: '12.000', delivery: '5.500', transferIn: '3.000', pullout: '5.000', transferOut: '4.000', otherPullouts: '1.000',
       total: '15.500', salesUsage: '2.000', supplyUsage: '1.000', waste: '1.000', adjustments: '1.500', reversals: '1.000', ending: '14.000', inventoryCost: '-3.0000',
     }).map(([key, value]) => [`${stockRow}.${key}`, value])));
+    expect(inventory.data.form.values[stockRow + '.usage']).toBe('3.000');
     const editedStock = (await call<DsrDetail>(inventoryPath, { action: 'correct', sequence: inventory.data.sequence,
       fields: { [`${stockRow}.delivery`]: '6.5' }, reason: 'Fixture report-only delivery adjustment' })).data;
     expect(editedStock.form.values[`${stockRow}.ending`]).toBe('15.000');
@@ -301,7 +328,8 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect((await call<{ changed: boolean }>(`${inventoryPath}/source-status`)).data.changed).toBe(false);
     const brokenPath = `${branchId}/2026-11-23`;
     const broken = await call<DsrDetail>(brokenPath, { action: 'open' });
-    expect(broken.data.form.values[`${stockRow}.begin`]).toBeNull();
+    expect(broken.data.form.values[stockRow + '.begin']).toBeNull();
+    expect(broken.data.form.values[stockRow + '.adjustments']).toBe('1.000');
     const edited = await call<DsrDetail>(brokenPath, { action: 'correct', sequence: broken.data.sequence, fields: { [`${stockRow}.begin`]: '0' }, reason: 'Exercise missing source validation' });
     expect(edited.status).toBe(200);
     expect(edited.data.form.values[stockRow + '.begin']).toBe('0.000');
@@ -319,6 +347,23 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(initial.baseline.sources).toMatchObject({ start: '2026-11-23T16:00:00.000Z', end: '2026-11-24T16:00:00.000Z' });
     expect(initial.values).toMatchObject({ cash: '64.00', gcash: '75.00', maya: null, totalSales: '139.00', discounts: '10.00', voids: '35.00', refunds: '75.00', storeExpenses: '20.00', cashOnHand: '1220.25' });
     expect(initial.baseline.rows.filter((row) => row.section === 'FLAVORED FRIES').map((row) => initial.values[`${row.id}.price`]).sort()).toEqual(['69.00', '80.00']);
+    for (const [name, section] of [
+      ['DEMO Potato Strips', 'RAW MATERIALS'], ['BBQ Flavor Powder', 'FLAVORINGS'], ['Giga Cup', 'OTHERS SUPPLIES'],
+    ]) {
+      const rows = initial.rows?.filter((row) => row.name === name) ?? [];
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      if (!row) throw new Error('Missing stock fixture');
+      expect(row.section).toBe(section);
+      for (const [field, value] of Object.entries({ begin: '10.000', delivery: '4.000', ending: '12.000', usage: '2.000',
+        price: '2.0000', amount: '4.00', adjustments: '0.000' })) {
+        expect(initial.values[row.id + '.' + field]).toBe(value);
+      }
+    }
+    const legacyRow = initial.rows?.find((row) => row.name === 'Legacy potato fixture');
+    expect(legacyRow?.section).toBe('RAW MATERIALS');
+    expect(initial.values[legacyRow?.id + '.ending']).toBe('6.000');
+    expect(initial.rows?.find((row) => row.id === 'expense.' + expenseId)?.detail).toBe('Fixture paper wraps');
     expect((await call(`${branchId}/${day}/versions/1`)).status).toBe(404);
   });
 
@@ -430,7 +475,9 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(report.rowChanges?.map((entry) => entry.action)).toEqual(['exclude', 'restore', 'manual']);
     await update({ action: 'correct', fields: { [`${rowId}.amount`]: '22' }, reason: 'Verified report amount' });
     await prisma.expense.update({ where: { id: expenseId }, data: { amount: 23 } });
-    const late = await prisma.expense.create({ data: { branchId, createdBy: supervisorId, category: 'supplies', amount: 3, incurredAt: at(`${day}T11:00:00Z`) } });
+    const type = await prisma.expenseType.create({ data: { name: 'Late fixture travel', normalizedName: 'late fixture travel', createdById: secondSupervisorId } });
+    const late = await prisma.expense.create({ data: { branchId, createdBy: secondSupervisorId, category: 'supplies', amount: 3,
+      expenseTypeId: type.id, expenseTypeName: type.name, description: 'Late travel receipt', incurredAt: at(day + 'T11:00:00Z') } });
     const live = await call<{ changed: boolean; changes: { added: { id: string }[]; edited: { id: string }[] } }>(`${branchId}/${day}/source-status`);
     expect(live.data.changed).toBe(true);
     expect(live.data.changes.added.some((entry) => entry.id === late.id)).toBe(true);
@@ -441,7 +488,8 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(report.form.baseline.fields.storeExpenses?.value).toBe('26.00');
     expect(report.form.values.storeExpenses).toBe('25.00');
     expect(report.form.recordedTotals?.storeExpenses).toBe('26.00');
-    expect(report.form.rows?.some((row) => row.id === `expense.${late.id}`)).toBe(true);
+    expect(report.form.rows?.find((row) => row.id === 'expense.' + late.id)).toMatchObject({ name: type.name, detail: 'Late travel receipt' });
+    expect(report.form.baseline.evidence?.find((row) => row.id === late.id)?.actor?.id).toBe(secondSupervisorId);
     expect(report.blockers).toEqual([]);
     const firstSequence = report.sequence;
     finalizedSequence = firstSequence;
@@ -453,6 +501,61 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(saved.events.find((event) => event.kind === 'baseline')?.payload).toMatchObject({ fingerprint: initial.baseline.fingerprint });
     await expect(prisma.dsrReportEvent.deleteMany({ where: { reportId: saved.id, kind: 'finalized' } })).rejects.toThrow('DSR report events are immutable');
     expect(await prisma.inventoryStock.findFirst({ where: { branchId }, select: { quantityOnHand: true } }).then((stock) => stock?.quantityOnHand.toString())).toBe('500');
+  });
+
+  it('keeps distinct sale identities and preserves a manual expense and exclusion across refresh', async () => {
+    const date = '2026-11-13';
+    const endpoint = branchId + '/' + date;
+    const happened = at(date + 'T02:00:00Z');
+    const products = await Promise.all([1, 2].map(() => prisma.product.create({ data: {
+      name: 'Same-name fries fixture', category: 'Flavored Fries', status: 'active', branchAvailability: { create: { branchId } },
+    } })));
+    const [firstProduct, secondProduct] = products;
+    if (!firstProduct || !secondProduct) throw new Error('Missing product fixtures');
+    const variants = await Promise.all([firstProduct, firstProduct, secondProduct].map(({ id }) => prisma.productVariant.create({ data: {
+      productId: id, name: 'Large', sizeLabel: randomUUID(), basePrice: 99,
+    } })));
+    const firstVariant = variants[0];
+    if (!firstVariant) throw new Error('Missing variant fixture');
+    await prisma.transaction.create({ data: {
+      branchId, cashierId: staffId, status: 'completed', transactionNumber: 'DSR-' + randomUUID(), inventoryDeductionStatus: 'completed',
+      paymentMethod: 'cash', totalAmount: 330, subtotal: 330, vatAmount: 0, createdAt: happened,
+      items: { create: [...variants, firstVariant].map((variant, index) => ({
+        productId: variant.productId, productVariantId: variant.id, productNameSnapshot: 'Same-name fries fixture',
+        variantNameSnapshot: 'Large', unitPriceSnapshot: index === 3 ? 90 : 80, lineTotal: index === 3 ? 90 : 80,
+        quantity: 1, deductionSnapshot: [],
+      })) },
+    } });
+    const expense = (creator: string, description: string, amount: number) => prisma.expense.create({ data: {
+      branchId, createdBy: creator, category: 'supplies', description, amount, incurredAt: happened,
+    } });
+    const excluded = await expense(supervisorId, 'Expense intentionally excluded', 30);
+    const corrected = await expense(secondSupervisorId, 'Expense manually zeroed', 20);
+    let draft = (await call<DsrDetail>(endpoint, { action: 'open' })).data;
+    const sold = draft.form.rows?.filter((row) => row.name === 'Same-name fries fixture / Large') ?? [];
+    expect(sold).toHaveLength(4);
+    expect(new Set(sold.map((row) => row.id)).size).toBe(4);
+    expect(sold.map((row) => draft.form.values[row.id + '.price']).sort()).toEqual(['80.00', '80.00', '80.00', '90.00']);
+    expect(sold.every((row) => row.section === 'FLAVORED FRIES' && draft.form.values[row.id + '.begin'] == null)).toBe(true);
+    const apply = async (action: object) => {
+      const result = await call<DsrDetail>(endpoint, { ...action, sequence: draft.sequence });
+      expect(result.status, JSON.stringify(result.error)).toBe(200);
+      draft = result.data;
+    };
+    await apply({ action: 'exclude', rowId: 'expense.' + excluded.id });
+    const field = 'expense.' + corrected.id + '.amount';
+    const originalSequence = draft.sequence;
+    await apply({ action: 'correct', fields: { [field]: '20.000' } });
+    expect(draft.sequence).toBe(originalSequence);
+    await apply({ action: 'correct', fields: { [field]: '0' } });
+    await apply({ action: 'manual', section: 'EXPENSES', name: 'Manual expense', unit: 'PHP', quantity: '5' });
+    const newExpense = await expense(secondSupervisorId, 'Expense added during review', 15);
+    await apply({ action: 'check' });
+    expect(draft.form.excludedRows?.map((row) => row.id)).toContain('expense.' + excluded.id);
+    expect(draft.form.rows?.map((row) => row.id)).toContain('expense.' + newExpense.id);
+    expect(draft.form.values).toMatchObject({ [field]: '0.00', storeExpenses: '20.00' });
+    expect(draft.corrections).toHaveLength(1);
+    expect(await prisma.expense.findUniqueOrThrow({ where: { id: corrected.id } }).then(({ amount }) => amount.toFixed(2))).toBe('20.00');
   });
 
   it('exports selected saved values and preserves the old version after revision', async () => {
@@ -483,7 +586,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     await update({ action: 'revise' });
     await update({ action: 'check' });
     await update({ action: 'accept' });
-    expect(report.form.rows?.filter((row) => row.kind === 'sale')).toEqual(firstFinal.rows?.filter((row) => row.kind === 'sale'));
+    expect(report.form.rows?.filter((row) => row.kind === 'sale' && row.sourcePresent)).toEqual(firstFinal.rows?.filter((row) => row.kind === 'sale' && row.sourcePresent));
     expect(report.form.rows?.find((row) => row.id === `expense.${expenseId}`)?.name).toBe('Original supplies type');
     expect(firstFinal.baseline.evidence?.find((entry) => entry.source === 'attendance_records')?.actor?.name).toBe('Casey Fixture');
     expect(report.form.baseline.evidence?.find((entry) => entry.source === 'attendance_records')?.actor?.id).toBe(staffId);
@@ -509,6 +612,10 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
     expect(content).toContain('1220.25');
     expect(content).toContain('139.00');
     expect(content).not.toContain('841.11');
+    for (const name of ['DEMO Potato Strips', 'BBQ Flavor Powder', 'Giga Cup']) {
+      expect(content.split(name)).toHaveLength(2);
+    }
+    expect(content).not.toMatch(/Sales Channels|Product Payment Methods|Cash Reconciliation|Costs and Amounts|Section Quantity Subtotals|Calculation policy/);
     if (evidenceDir) {
       await mkdir(evidenceDir, { recursive: true });
       await writeFile(path.join(evidenceDir, 'sample-finalized-dsr.pdf'), bytes);
@@ -592,7 +699,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
       expect(content).toContain('Actual zero fixture');
       expect(content).toContain('Net zero fixture');
       expect(content).toContain('Manual zero fixture');
-      expect(content).toContain('-4.000');
+      expect(content).toContain('-4.00');
       expect(content).not.toMatch(/Blank stock fixture|Identity only fixture|FLAVORINGS|Blank catalog variant|Fixture Cup/);
     }
     await prisma.inventoryStockMovement.create({ data: movement(blank.inventoryItemId, 5, 1, 0) });
@@ -744,13 +851,21 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         const dialog = page.getByRole('dialog');
         const summary = dialog.getByRole('table', { name: 'Sales and expenses summary' });
         const captureDirectory = evidenceDir;
+        async function saveEdits() {
+          const [response] = await Promise.all([
+            page.waitForResponse((response) => response.url().endsWith('/paper')
+              && response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'correct'),
+            dialog.getByRole('button', { name: 'Save edits' }).click(),
+          ]);
+          expect(response.status()).toBe(200);
+        }
+
         async function requestPdf(version: number, button: string) {
           const matches = (response: { url: () => string }) => response.url().endsWith('/versions/' + version + '/pdf');
-          const request = async () => (await Promise.all([
+          const [response] = await Promise.all([
             page.waitForResponse(matches), dialog.getByRole('button', { name: button, exact: true }).click(),
-          ]))[0];
-          const response = await request();
-          return response.status() === 503 ? request() : response;
+          ]);
+          return response;
         }
 
         async function downloadPdf(version: number, filename: string) {
@@ -764,12 +879,46 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
           return pdfText(await readFile(target));
         }
         await dialog.getByRole('button', { name: 'Start revision' }).click();
+        const paperRegion = dialog.getByRole('region', { name: 'Scrollable DSR paper form' });
+        const lastExpense = dialog.locator('[data-dsr-cell="expense.' + expenseId + '.amount"]');
+        await lastExpense.waitFor();
+        const stockAmount = dialog.getByRole('row').filter({ hasText: 'DEMO Potato Strips' }).locator('[data-dsr-cell$=".amount"]');
+        for (const { width, height, capture } of [
+          { width: 1440, height: 900, capture: 'desktop-editable.png' },
+          { width: 820, height: 1024, capture: 'tablet-editable.png' },
+          { width: 390, height: 844, capture: 'phone-editable.png' },
+        ]) {
+          await page.setViewportSize({ width, height });
+          await stockAmount.scrollIntoViewIfNeeded();
+          const right = (await stockAmount.boundingBox());
+          const bounds = (await paperRegion.boundingBox());
+          if (!right || !bounds) throw new Error('Missing paper bounds');
+          expect(right.x + right.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+          expect(await stockAmount.inputValue()).toBe('4.00');
+          await lastExpense.scrollIntoViewIfNeeded();
+          const expenseBounds = (await lastExpense.boundingBox());
+          const finalizeBounds = (await dialog.getByRole('button', { name: 'Finalize Version 3' }).boundingBox());
+          if (!expenseBounds || !finalizeBounds) throw new Error('Missing footer bounds');
+          expect(expenseBounds.y + expenseBounds.height).toBeLessThanOrEqual(finalizeBounds.y);
+          expect(finalizeBounds.y + finalizeBounds.height).toBeLessThanOrEqual(height);
+          expect(await paperRegion.evaluate((region) => Reflect.get(region, 'scrollHeight') <= Reflect.get(region, 'clientHeight') + 1)).toBe(true);
+          await dialog.screenshot({ path: path.join(evidenceDir, capture) });
+        }
+        await page.setViewportSize({ width: 1440, height: 1550 });
         const gcash = dialog.getByRole('textbox', { name: 'GCash collections', exact: true }).first();
+        await gcash.click();
+        await gcash.press('Tab');
+        expect(await dialog.getByRole('button', { name: 'Save edits' }).isDisabled()).toBe(true);
+        await gcash.fill('777.110');
+        await gcash.press('Tab');
+        expect(await dialog.getByRole('button', { name: 'Save edits' }).isDisabled()).toBe(true);
+        expect(await gcash.inputValue()).toBe('777.11');
         await gcash.click();
         await gcash.press('Control+a');
         await gcash.pressSequentially('215.50');
         await expect.poll(() => gcash.inputValue()).toBe('215.50');
-        await dialog.getByRole('button', { name: 'Save edits' }).click();
+        expect(await gcash.evaluate((input) => Reflect.get(Reflect.get(input, 'ownerDocument'), 'activeElement') === input)).toBe(true);
+        await saveEdits();
         await expect.poll(() => summary.locator('[data-dsr-cell="totalSales"]').inputValue()).toBe('279.50');
         expect(await dialog.getByText('Report-only corrections', { exact: true }).count()).toBe(0);
 
@@ -783,12 +932,12 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dialog.getByText('Excluded rows (1)').click();
         await dialog.getByRole('button', { name: /Restore miscellaneous/ }).click();
         await expense.waitFor();
-        await dialog.getByRole('button', { name: 'Add row to OTHERS SUPPLIES' }).click();
+        await dialog.getByRole('button', { name: 'Add row to OTHER SUPPLIES' }).click();
         await dialog.getByLabel('Particular', { exact: true }).fill('Fixture manual annotation');
         await dialog.getByLabel('Unit', { exact: true }).fill('pc');
         await dialog.getByRole('button', { name: 'Add manual row' }).click();
         await dialog.getByRole('textbox', { name: 'Fixture manual annotation quantity' }).fill('0');
-        await dialog.getByRole('button', { name: 'Save edits' }).click();
+        await saveEdits();
         await dialog.getByRole('button', { name: 'Finalize Version 3' }).waitFor();
         await expect.poll(() => dialog.getByRole('button', { name: 'Finalize Version 3' }).isEnabled()).toBe(true);
         await dialog.evaluate((element) => Reflect.set(element, 'scrollTop', 0));
@@ -799,7 +948,7 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         const content = await downloadPdf(3, 'sample-finalized-dsr.pdf');
         expect(content).toContain('279.50');
         expect(content).toContain('1220.25');
-        expect(content).toContain('Calculation policy 2');
+        expect(content).not.toMatch(/Sales Channels|Product Payment Methods|Cash Reconciliation|Costs and Amounts|Section Quantity Subtotals|Calculation policy/);
         expect(content).toContain('Prepared by');
         await page.evaluate(`(() => {
           const open = window.open;
@@ -846,9 +995,13 @@ describe.skipIf(!disposable)('Supervisor paper DSR with disposable PostgreSQL an
         await dialog.getByRole('button', { name: 'Close', exact: true }).click();
         await page.setViewportSize({ width: 1440, height: 1550 });
         await page.getByRole('button', { name: new RegExp(inventoryDay) }).click();
-        const reconciliation = dialog.getByRole('table', { name: /^Fries Base \(/ });
-        await reconciliation.getByRole('row', { name: 'Ending 14.000' }).waitFor();
-        await reconciliation.screenshot({ path: path.join(evidenceDir, 'stock-reconciliation.png') });
+        const inventory = dialog.getByRole('table', { name: 'Sales and stock particulars' });
+        const friesBase = inventory.getByRole('row').filter({ hasText: 'Fries Base' });
+        await inventory.waitFor();
+        await writeFile(path.join(evidenceDir, 'stock-main-text.txt'), await inventory.innerText());
+        await friesBase.getByRole('cell', { name: '14.000', exact: true }).waitFor();
+        await friesBase.getByText('Transfer in', { exact: true }).waitFor();
+        await inventory.screenshot({ path: path.join(evidenceDir, 'stock-main-form.png') });
         expect(await downloadPdf(1, 'stock-reconciliation.pdf')).toContain('14.000');
 
         const mobile = await browser.newPage({

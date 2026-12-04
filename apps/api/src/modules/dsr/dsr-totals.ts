@@ -12,7 +12,7 @@ export function policyTotals(rows: DsrRow[], values: Values, knownAbsent: Readon
     groups.set(key, group);
   };
   for (const row of rows) {
-    if (row.kind === 'stock') {
+    if (row.kind === 'stock' && row.unitId) {
       if (row.sourcePresent !== false) add('inventoryCost', 'Signed stock movement cost', 4, values[`${row.id}.inventoryCost`]);
       for (const [key, label] of DSR_STOCK_METRICS) {
         if (key === 'inventoryCost') continue;

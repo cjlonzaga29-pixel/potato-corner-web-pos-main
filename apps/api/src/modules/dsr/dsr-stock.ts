@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, type MovementType } from '@prisma/client';
 import { DSR_STOCK_METRICS, type DsrField, type DsrRow, type DsrSection } from '@potato-corner/shared';
 import { convertQuantity, UnitConversionError } from '../product-components/unit-conversion.util.js';
 
@@ -6,18 +6,20 @@ const Decimal = Prisma.Decimal;
 const stockComponents = ['delivery', 'transferIn', 'transferOut', 'otherPullouts', 'salesUsage', 'supplyUsage', 'waste', 'adjustments', 'reversals', 'other'] as const;
 type Component = (typeof stockComponents)[number];
 const negative = new Set<Component>(['transferOut', 'otherPullouts', 'salesUsage', 'supplyUsage', 'waste']);
-const signed = new Set<Component>(['adjustments', 'reversals', 'other']);
 const reportInputs = new Set<string>(['begin', ...stockComponents]);
 
 export function stockFields(row: DsrRow): Record<string, DsrField> {
-  return Object.fromEntries([...DSR_STOCK_METRICS, ['usage', 'Usage']].map(([key, label]) => [
+  return Object.fromEntries([...DSR_STOCK_METRICS, ['usage', 'Usage'], ['price', 'Historical unit cost'], ['amount', 'Net movement cost']].map(([key, label]) => [
     `${row.id}.${key}`, { label: `${row.name} / ${label}`, value: null,
-      edit: reportInputs.has(key) ? 'quantity' : undefined },
+      edit: reportInputs.has(key) ? 'quantity' : key === 'price' || key === 'amount' ? 'money' : undefined },
   ]));
 }
 
 export const dsrMovementSelect = {
-  id: true, inventoryItemId: true, inventoryItem: { select: { name: true, baseUnit: { select: { id: true, code: true } }, category: { select: { code: true } } } },
+  id: true, inventoryItemId: true, inventoryItem: { select: { name: true, baseUnit: { select: { id: true, code: true } }, category: { select: { code: true, name: true } }, identityMappings: {
+    where: { mappingStatus: { in: ['AUTO_MATCHED', 'MANUALLY_MATCHED'] } },
+    select: { legacyIngredient: { select: { branchId: true, category: true } } },
+  } } },
   unitId: true, unit: { select: { code: true } }, quantityChange: true, movementType: true, referenceType: true, referenceId: true,
   performedByUserId: true, performedByName: true, processedBy: true, quantityBefore: true, quantityAfter: true, createdAt: true,
   unitCost: true, totalCost: true, enteredQuantity: true, enteredUnitId: true,
@@ -54,11 +56,11 @@ function component(row: Movement): Component {
   }
 }
 
-export function deriveStock(values: Record<string, string | null>, id: string, knownAbsent: ReadonlySet<string> = new Set()) {
+export function deriveStock(values: Record<string, string | null>, id: string, knownAbsent: ReadonlySet<string> = new Set(), overrides: Record<string, string | null> = {}) {
   const calculate = (key: string, parts: [string, number][]) => {
     const operands = parts.map(([field, sign]) => {
       const key = `${id}.${field}`;
-      return { value: values[key] ?? (knownAbsent.has(key) ? '0' : null), sign };
+      return { value: Object.hasOwn(overrides, key) ? overrides[key] : values[key] ?? (knownAbsent.has(key) ? '0' : null), sign };
     });
     values[`${id}.${key}`] = operands.some(({ value }) => value == null) ? null : operands.reduce(
       (total, { value, sign }) => total.plus(new Decimal(value ?? '0').times(sign)), new Decimal(0)).toFixed(3);
@@ -85,100 +87,198 @@ export async function readStockAnchors(tx: Prisma.TransactionClient, branch: str
   return tx.inventoryStockMovement.findMany({ where: { id: { in: ids.map(({ id }) => id) } }, orderBy: { id: 'asc' }, select: dsrMovementSelect });
 }
 
-export async function compileStock(tx: Prisma.TransactionClient, movements: Movement[], anchors: Movement[], sections: Map<string, DsrSection>) {
+type LedgerEntry = {
+  at: number;
+  component: Component;
+  balance: { before: Prisma.Decimal; after: Prisma.Decimal } | null;
+  quantity: Prisma.Decimal | null;
+  cost: Prisma.Decimal | null;
+  unitCost: Prisma.Decimal | null;
+};
+
+function balanceBatch(entries: LedgerEntry[], opening?: Prisma.Decimal) {
+  // A posting timestamp can be shared by a whole transaction. Reconstruct its
+  // endpoints from balance edges, so zero changes and repeated balances are valid.
+  const balances = new Map<string, { net: number; adjacent: Set<string> }>();
+  const node = (key: string) => {
+    let entry = balances.get(key);
+    if (!entry) {
+      entry = { net: 0, adjacent: new Set() };
+      balances.set(key, entry);
+    }
+    return entry;
+  };
+  for (const { balance } of entries) {
+    if (!balance) return null;
+    const from = balance.before.toString();
+    const to = balance.after.toString();
+    node(from).net++;
+    node(from).adjacent.add(to);
+    node(to).net--;
+    node(to).adjacent.add(from);
+  }
+  const starts = [...balances].filter(([, { net }]) => net === 1);
+  const ends = [...balances].filter(([, { net }]) => net === -1);
+  const balanced = starts.length === 0 && ends.length === 0;
+  if ([...balances.values()].some(({ net }) => Math.abs(net) > 1) ||
+      (!balanced && (starts.length !== 1 || ends.length !== 1))) return null;
+  const start = starts[0]?.[0] ?? opening?.toString() ?? (balances.size === 1 ? balances.keys().next().value : undefined);
+  if (start === undefined || (opening && !opening.eq(start))) return null;
+  const visited = new Set([start]);
+  for (const key of visited) {
+    for (const adjacent of balances.get(key)?.adjacent ?? []) visited.add(adjacent);
+  }
+  if (!balances.has(start) || visited.size !== balances.size) return null;
+  return { before: new Decimal(start), after: new Decimal(ends[0]?.[0] ?? start) };
+}
+
+function compileLedger(row: DsrRow, entries: LedgerEntry[], anchors: LedgerEntry[]) {
+  const fields = stockFields(row);
+  const values: Record<string, string | null> = {};
+  const knownAbsent = new Set<string>();
+  const grouped = group(entries, (entry) => entry.component);
+  for (const key of stockComponents) {
+    const field = row.id + '.' + key;
+    const records = grouped.get(key);
+    if (!records) knownAbsent.add(field);
+    values[field] = records && records.every(({ quantity }) => quantity != null)
+      ? records.reduce((total, { quantity }) => total.plus(quantity ?? 0), new Decimal(0)).toFixed(3) : null;
+  }
+
+  let opening: Prisma.Decimal | undefined;
+  let closing = anchors.length ? balanceBatch(anchors)?.after : undefined;
+  let reconciled = !anchors.length || closing != null;
+  for (const batch of group(entries, (entry) => entry.at).values()) {
+    if (!reconciled) break;
+    const boundary = balanceBatch(batch, closing);
+    if (!boundary) {
+      reconciled = false;
+      break;
+    }
+    opening ??= boundary.before;
+    closing = boundary.after;
+  }
+  // Keep posted component quantities even where inconsistent balances prevent
+  // an opening/closing claim. A blank beginning prevents a derived ending.
+  values[row.id + '.begin'] = opening?.toFixed(3) ?? null;
+  deriveStock(values, row.id, knownAbsent);
+  const ending = row.id + '.ending';
+  const calculated = values[ending];
+  if (!reconciled || calculated == null || !closing?.eq(calculated)) {
+    reconciled = false;
+    values[ending] = null;
+    // A beginning recorded before an internal gap cannot produce a closing balance.
+    const metadata = fields[ending];
+    if (metadata) metadata.unreconciled = true;
+  }
+  if (knownAbsent.has(row.id + '.transferOut') && knownAbsent.has(row.id + '.otherPullouts')) {
+    knownAbsent.add(row.id + '.pullout');
+    values[row.id + '.pullout'] = null;
+  }
+  if (knownAbsent.has(row.id + '.salesUsage') && knownAbsent.has(row.id + '.supplyUsage')) {
+    knownAbsent.add(row.id + '.usage');
+    values[row.id + '.usage'] = null;
+  }
+  const cost = entries.every((entry) => entry.cost != null)
+    ? entries.reduce((total, entry) => total.plus(entry.cost ?? 0), new Decimal(0)) : null;
+  const unitCost = entries[0]?.unitCost;
+  values[row.id + '.inventoryCost'] = cost?.toFixed(4) ?? null;
+  values[row.id + '.price'] = unitCost && entries.every((entry) => entry.unitCost?.eq(unitCost))
+    ? unitCost.toFixed(4) : null;
+  values[row.id + '.amount'] = cost?.toFixed(2) ?? null;
+  for (const [field, metadata] of Object.entries(fields)) {
+    const key = field.slice(row.id.length + 1);
+    metadata.value = values[field] ?? null;
+    if (knownAbsent.has(field)) metadata.knownAbsent = true;
+    if (grouped.has(key as Component) || key === 'inventoryCost') metadata.sourcePresent = true;
+  }
+  return { fields, reconciled };
+}
+
+export async function compileStock(
+  tx: Prisma.TransactionClient, movements: Movement[], anchors: Movement[],
+  sectionFor: (item: Movement['inventoryItem']) => DsrSection | 'UNMAPPED',
+) {
   const fields: Record<string, DsrField> = {};
   const rows: DsrRow[] = [];
   const blockers: string[] = [];
-  const groups = group(movements, (row) => row.inventoryItemId);
   const opening = group(anchors, (row) => row.inventoryItemId);
-  const conversions = new Map<string, Prisma.Decimal>();
-  for (const [itemId, records] of groups) {
+  for (const [itemId, records] of group(movements, (row) => row.inventoryItemId)) {
     const first = records[0];
     if (!first) continue;
-    const { name, baseUnit, category } = first.inventoryItem;
-    const id = `stock.${itemId}.${baseUnit.id}`;
-    const section = sections.get(category?.code ?? '') ?? 'UNMAPPED';
-    rows.push({ id, section, name, unit: baseUnit.code, unitId: baseUnit.id, kind: 'stock', sourcePresent: true });
-    const currentAnchors = opening.get(itemId) ?? [];
-    const normalize = async (row: Movement) => {
-      if (!row.unitId) throw new UnitConversionError('MISSING_LEDGER_UNIT', 'A ledger movement has no unit.');
-      const key = `${itemId}.${row.unitId}`;
-      let factor = conversions.get(key);
-      if (!factor) {
-        factor = await convertQuantity(1, row.unitId, baseUnit.id, itemId, tx);
-        if (!factor.isFinite() || !factor.gt(0)) throw new UnitConversionError('INVALID_LEDGER_UNIT', 'A ledger conversion must be finite and positive.');
-        conversions.set(key, factor);
+    const { name, baseUnit } = first.inventoryItem;
+    const row: DsrRow = { id: `stock.${itemId}.${baseUnit.id}`, section: sectionFor(first.inventoryItem),
+      name, unit: baseUnit.code, unitId: baseUnit.id, kind: 'stock', sourcePresent: true };
+    const factors = new Map<string, Promise<Prisma.Decimal>>();
+    const normalize = async (movement: Movement): Promise<LedgerEntry> => {
+      const key = component(movement);
+      const delta = movement.quantityChange;
+      const amount = movement.totalCost ?? movement.unitCost?.times(delta.abs());
+      const entry: LedgerEntry = { at: movement.createdAt.getTime(), component: key, balance: null, quantity: null,
+        cost: amount?.times(delta.isNegative() ? -1 : 1) ?? (delta.isZero() ? new Decimal(0) : null), unitCost: null };
+      if (!movement.unitId) return entry;
+      let conversion = factors.get(movement.unitId);
+      if (!conversion) {
+        conversion = convertQuantity(1, movement.unitId, baseUnit.id, itemId, tx);
+        factors.set(movement.unitId, conversion);
       }
-      const before = row.quantityBefore.times(factor).toDecimalPlaces(3);
-      const after = row.quantityAfter.times(factor).toDecimalPlaces(3);
-      const consistent = before.gte(0) && after.gte(0) && row.quantityBefore.plus(row.quantityChange).eq(row.quantityAfter);
-      return { row, before, after, delta: after.minus(before), consistent };
-    };
-    const totals = Object.fromEntries(stockComponents.map((key) => [key, new Decimal(0)])) as Record<Component, Prisma.Decimal>;
-    let start: Prisma.Decimal | undefined;
-    let end: Prisma.Decimal | undefined;
-    let valid = true;
-    try {
-      const ledger = await Promise.all(records.map(normalize));
-      const boundary = await Promise.all(currentAnchors.map(normalize));
-      const terminal = boundary.length <= 1 ? boundary : boundary.filter((entry) => !boundary.some((other) => other !== entry && other.before.eq(entry.after)));
-      const prior = terminal[0];
-      valid = boundary.every((entry) => entry.consistent) && (!boundary.length || terminal.length === 1);
-      end = prior?.after;
-      for (const batch of group(ledger, ({ row }) => row.createdAt.getTime()).values()) {
-        const remaining = [...batch];
-        while (remaining.length) {
-          const previous = end;
-          const possible = previous
-            ? remaining.filter((entry) => entry.before.eq(previous))
-            : remaining.length === 1 ? remaining : remaining.filter((entry) => !remaining.some((other) => other !== entry && other.after.eq(entry.before)));
-          const next = possible.length === 1 ? possible[0] : null;
-          if (!next) { valid = false; break; }
-          remaining.splice(remaining.indexOf(next), 1);
-          const key = component(next.row);
-          const delta = negative.has(key) ? next.delta.negated() : next.delta;
-          const rawDirectionValid = next.row.movementType === 'ADJUSTMENT_OUT' ? next.delta.lte(0)
-            : next.row.movementType === 'ADJUSTMENT_IN' || next.row.movementType === 'SALE_REVERSAL' ? next.delta.gte(0) : true;
-          valid &&= next.consistent && rawDirectionValid && (signed.has(key) || !delta.isNegative());
-          start ??= next.before;
-          end = next.after;
-          totals[key] = totals[key].plus(delta);
+      try {
+        const factor = await conversion;
+        if (!factor.isFinite() || !factor.gt(0)) return entry;
+        const before = movement.quantityBefore.times(factor);
+        const after = movement.quantityAfter.times(factor);
+        const quantity = delta.times(factor);
+        const directionValid = negative.has(key) || movement.movementType === 'ADJUSTMENT_OUT' ? quantity.lte(0)
+          : key === 'delivery' || key === 'transferIn' || key === 'reversals' || movement.movementType === 'ADJUSTMENT_IN'
+            ? quantity.gte(0) : true;
+        if (!directionValid) return entry;
+        entry.quantity = negative.has(key) ? quantity.negated() : quantity;
+        entry.unitCost = movement.unitCost?.div(factor) ?? null;
+        if (movement.quantityBefore.plus(delta).eq(movement.quantityAfter) && before.gte(0) && after.gte(0)) {
+          const balance = { before: before.toDecimalPlaces(3), after: after.toDecimalPlaces(3) };
+          const change = balance.after.minus(balance.before);
+          entry.balance = balance;
+          entry.quantity = negative.has(key) ? change.negated() : change;
         }
+      } catch (error) {
+        if (!(error instanceof UnitConversionError)) throw error;
       }
-    } catch (error) {
-      if (!(error instanceof UnitConversionError)) throw error;
-      valid = false;
-    }
-    const cost = records.reduce<Prisma.Decimal | null>((total, row) => {
-      if (total == null || row.quantityChange.isZero()) return total;
-      const amount = row.totalCost ?? row.unitCost?.times(row.quantityChange.abs());
-      return amount == null ? null : total.plus(row.quantityChange.isNegative() ? amount.negated() : amount);
-    }, new Decimal(0));
-    const values: Record<string, string | null> = {
-      [`${id}.begin`]: valid ? start?.toFixed(3) ?? null : null,
-      [`${id}.inventoryCost`]: cost?.toFixed(4) ?? null,
-      ...Object.fromEntries(stockComponents.map((key) => [`${id}.${key}`, valid ? totals[key].toFixed(3) : null])),
+      return entry;
     };
-    deriveStock(values, id);
-    const derivedEnd = values[`${id}.ending`];
-    if (!valid || !end || derivedEnd == null || !end.eq(derivedEnd)) {
-      blockers.push(`Historical ledger for ${name} (${baseUnit.code}) cannot be reconciled. Check movement balances, order and units.`);
-      for (const [key] of DSR_STOCK_METRICS) if (key !== 'inventoryCost') values[`${id}.${key}`] = null;
-      values[`${id}.usage`] = null;
-    }
-    const present = new Set(records.map(component));
-    const absent = new Set(valid && derivedEnd != null && end?.eq(derivedEnd) ? stockComponents.filter((key) => !present.has(key)) : []);
-    const noPullout = absent.has('transferOut') && absent.has('otherPullouts');
-    const noUsage = absent.has('salesUsage') && absent.has('supplyUsage');
-    for (const [key, label] of [...DSR_STOCK_METRICS, ['usage', 'Usage']] as const) {
-      const knownAbsent = absent.has(key as Component) || (key === 'pullout' && noPullout) || (key === 'usage' && noUsage);
-      const value = knownAbsent ? null : values[`${id}.${key}`] ?? null;
-      fields[`${id}.${key}`] = { label: `${name} · ${label}`, value,
-        edit: reportInputs.has(key) ? 'quantity' : undefined,
-        ...(knownAbsent ? { knownAbsent: true as const } : {}),
-        sourcePresent: present.has(key as Component) || key === 'inventoryCost',
-        note: value !== null ? undefined : key === 'inventoryCost' ? 'Historical cost was not captured for every movement.' : 'The historical ledger could not be verified.' };
-    }
+    const entries = await Promise.all(records.map(normalize));
+    const prior = await Promise.all((opening.get(itemId) ?? []).map(normalize));
+    const stock = compileLedger(row, entries, prior);
+    Object.assign(fields, stock.fields);
+    if (!stock.reconciled) blockers.push(`Historical ledger for ${name} (${baseUnit.code}) cannot be reconciled.`);
+    rows.push(row);
   }
   return { fields, rows, blockers };
+}
+
+type LegacyMovement = {
+  createdAt: Date;
+  movementType: MovementType;
+  quantityBefore: Prisma.Decimal;
+  quantityAfter: Prisma.Decimal;
+  quantityChange: Prisma.Decimal;
+};
+
+const legacyComponents = {
+  stock_in: 'delivery', sale_deduction: 'salesUsage', transfer_in: 'transferIn', transfer_out: 'transferOut',
+  manual_adjustment: 'adjustments', physical_count: 'adjustments', waste: 'waste',
+} as const satisfies Record<MovementType, Component>;
+
+export function compileLegacyStock(row: DsrRow, records: LegacyMovement[]) {
+  const entries = records.map((movement): LedgerEntry => {
+    const component = legacyComponents[movement.movementType];
+    const delta = movement.quantityChange;
+    const reversal = component === 'salesUsage' && delta.gt(0);
+    const quantity = negative.has(component) && !reversal ? delta.negated() : delta;
+    const valid = negative.has(component) || component === 'delivery' || component === 'transferIn' ? quantity.gte(0) : true;
+    return { at: movement.createdAt.getTime(), component: reversal ? 'reversals' : component, quantity: valid ? quantity : null,
+      balance: valid && movement.quantityBefore.plus(delta).eq(movement.quantityAfter)
+        ? { before: movement.quantityBefore, after: movement.quantityAfter } : null, cost: null, unitCost: null };
+  });
+  // Legacy rows already record the before/after running balance in the ingredient unit.
+  return compileLedger(row, entries, []).fields;
 }

@@ -1,5 +1,5 @@
 export const DSR_TEMPLATE_VERSION = 1;
-export const DSR_CALCULATION_POLICY_VERSION = 2;
+export const DSR_CALCULATION_POLICY_VERSION = 3;
 
 export const DSR_STOCK_METRICS = [
   ['begin', 'Beginning'], ['delivery', 'Delivery'], ['transferIn', 'Transfer In'],
@@ -52,6 +52,7 @@ export interface DsrField {
   required?: boolean;
   sourcePresent?: boolean;
   knownAbsent?: true;
+  unreconciled?: true;
 }
 
 export interface DsrRow {
@@ -142,7 +143,7 @@ export interface DsrForm {
 }
 
 export function dsrOverrideType(key: string): DsrField['edit'] {
-  if (/^stock\..+\.(pullout|total|usage|ending)$/.test(key)) return 'quantity';
+  if (/^(?:stock|legacy)\..+\.(pullout|total|usage|ending)$/.test(key)) return 'quantity';
   if (/^(sale|supply|supply-catalog)\..+\.amount$/.test(key)) return 'money';
   if (['totalSales', 'productGross', 'totalCollected', 'supplyCollections', 'storeExpenses', 'cashOnHand',
     'drawerExpected', 'drawerCounted', 'drawerVariance', 'discounts', 'refunds', 'voids'].includes(key)) return 'money';
@@ -157,6 +158,31 @@ export function dsrPaperValue(value: string | null | undefined) {
   return value && /^-?0(?:\.0+)?$/.test(value) ? '0' : value ?? '';
 }
 
+export function dsrSameCellValue(input: string, current: string | null | undefined, edit: DsrField['edit']) {
+  const value = input.trim();
+  if (value === (current ?? '')) return true;
+  const numeric = /^-?\d+(?:\.\d+)?$/;
+  if (edit === 'text' || current == null || !numeric.test(value) || !numeric.test(current)) return false;
+  const decimal = (text: string) => {
+    const [whole = '', fraction = ''] = text.replace(/^-/, '').split('.');
+    const digits = whole.replace(/^0+/, '') + '.' + fraction.replace(/0+$/, '');
+    return text.startsWith('-') && digits !== '.' ? '-' + digits : digits;
+  };
+  return decimal(value) === decimal(current);
+}
+
+export function dsrTransferKey(form: DsrForm, row: DsrRow) {
+  const key = row.id + '.transferIn';
+  return Object.hasOwn(form.baseline.fields, key) && (!form.snapshot || form.snapshot.fields.includes(key))
+    ? key : undefined;
+}
+
+export function dsrSectionLabel(section: DsrRow['section']) {
+  if (section === 'OTHERS SUPPLIES') return 'OTHER SUPPLIES';
+  if (section === 'UNMAPPED') return 'UNCLASSIFIED ITEMS';
+  return section;
+}
+
 export const DSR_SALES_ACTIVITY = [
   ['cash', 'Cash'], ['gcash', 'GCash'], ['maya', 'Maya'], ['other', 'Other'],
   ['discounts', 'Discounts'], ['voids', 'Voids'], ['refunds', 'Refunds processed'],
@@ -169,6 +195,11 @@ export const DSR_TOTAL_SUMMARY = [
   ['totalSales', 'Total Sales'], ...DSR_SUMMARY, ['drawerExpected', 'Expected Cash on Hand'],
   ['drawerCounted', 'Counted Cash'], ['drawerVariance', 'Drawer Variance'],
 ] as const;
+
+export function dsrPaperSummary(form: DsrForm) {
+  return form.baseline.calculationPolicyVersion ? DSR_TOTAL_SUMMARY
+    : [['totalSales', 'Total Sales'], ...DSR_SUMMARY, ['cashOnHand', 'Cash On Hand']] as const;
+}
 
 export function dsrPolicyRows(form: DsrForm) {
   if (!form.baseline.calculationPolicyVersion) return [];
